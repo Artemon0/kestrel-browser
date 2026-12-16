@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstring>
 #include "html_sanitizer_filter.h"
+#include "ublock/ublock_engine.h"
 #include "include/cef_resource_handler.h"
 
 namespace kestrel {
@@ -151,22 +152,21 @@ KestrelResourceRequestHandler::OnBeforeResourceLoad(
   }
 
   const std::string url = request->GetURL().ToString();
-  const auto& adblock = AdBlockEngine::Instance();
+  const auto& adblock = ublock::UBlockEngine::Instance();
 
   const std::string rtype = ResourceTypeToString(request->GetResourceType());
 
-  if (adblock.IsUrlBlocked(url, rtype).blocked) {
+  if (adblock.IsUrlBlocked("", url, rtype).blocked) {
     stats_->blocked_count.fetch_add(1, std::memory_order_relaxed);
     stats_->bytes_saved.fetch_add(28672, std::memory_order_relaxed);
     return RV_CANCEL;
   }
 
   if (frame && frame->IsMain() && request->GetResourceType() == RT_MAIN_FRAME) {
-    const auto stripped = adblock.StripTrackingParams(url);
-    if (stripped.stripped_count > 0) {
-      stats_->blocked_count.fetch_add(static_cast<uint64_t>(stripped.stripped_count),
-                                      std::memory_order_relaxed);
-      request->SetURL(stripped.clean_url);
+    const std::string stripped = adblock.StripTrackingParams(url);
+    if (stripped != url) {
+      stats_->blocked_count.fetch_add(1, std::memory_order_relaxed);
+      request->SetURL(stripped);
     }
   }
 

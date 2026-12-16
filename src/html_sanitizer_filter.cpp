@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cstring>
 
+#include "ublock/ublock_engine.h"
+
 namespace kestrel {
 namespace {
 
@@ -24,168 +26,6 @@ size_t FindCaseInsensitive(std::string_view haystack, std::string_view needle, s
       });
   if (it == haystack.end()) return std::string_view::npos;
   return static_cast<size_t>(it - haystack.begin());
-}
-
-struct CosmeticSelector {
-  enum class Kind { kClass, kId, kAttr, kAttrPrefix, kAttrContains };
-  Kind kind = Kind::kClass;
-  std::string value;
-};
-
-bool SelectorMatchesAttrs(std::string_view attrs, const CosmeticSelector& sel) {
-  switch (sel.kind) {
-    case CosmeticSelector::Kind::kClass: {
-      // class="...value..."
-      static const char kClass[] = "class";
-      size_t pos = 0;
-      while ((pos = FindCaseInsensitive(attrs, kClass, pos)) != std::string_view::npos) {
-        if (pos > 0 && !std::isspace(static_cast<unsigned char>(attrs[pos - 1]))) {
-          pos += sizeof(kClass) - 1;
-          continue;
-        }
-        size_t after = pos + sizeof(kClass) - 1;
-        while (after < attrs.size() && std::isspace(static_cast<unsigned char>(attrs[after])))
-          ++after;
-        if (after >= attrs.size() || attrs[after] != '=') {
-          pos = after;
-          continue;
-        }
-        ++after;
-        while (after < attrs.size() && std::isspace(static_cast<unsigned char>(attrs[after])))
-          ++after;
-        if (after >= attrs.size()) return false;
-        char quote = '\0';
-        if (attrs[after] == '"' || attrs[after] == '\'') quote = attrs[after++];
-        size_t val_end;
-        if (quote) {
-          val_end = attrs.find(quote, after);
-          if (val_end == std::string_view::npos) return false;
-        } else {
-          val_end = attrs.find_first_of(" \t\n\r\f>", after);
-          if (val_end == std::string_view::npos) val_end = attrs.size();
-        }
-        std::string_view class_val = attrs.substr(after, val_end - after);
-        if (class_val.find(sel.value) != std::string_view::npos) return true;
-        pos = val_end;
-      }
-      return false;
-    }
-    case CosmeticSelector::Kind::kId: {
-      static const char kId[] = "id";
-      size_t pos = 0;
-      while ((pos = FindCaseInsensitive(attrs, kId, pos)) != std::string_view::npos) {
-        if (pos > 0 && !std::isspace(static_cast<unsigned char>(attrs[pos - 1]))) {
-          pos += sizeof(kId) - 1;
-          continue;
-        }
-        size_t after = pos + sizeof(kId) - 1;
-        while (after < attrs.size() && std::isspace(static_cast<unsigned char>(attrs[after])))
-          ++after;
-        if (after >= attrs.size() || attrs[after] != '=') {
-          pos = after;
-          continue;
-        }
-        ++after;
-        while (after < attrs.size() && std::isspace(static_cast<unsigned char>(attrs[after])))
-          ++after;
-        if (after >= attrs.size()) return false;
-        char quote = '\0';
-        if (attrs[after] == '"' || attrs[after] == '\'') quote = attrs[after++];
-        size_t val_end;
-        if (quote) {
-          val_end = attrs.find(quote, after);
-          if (val_end == std::string_view::npos) return false;
-        } else {
-          val_end = attrs.find_first_of(" \t\n\r\f>", after);
-          if (val_end == std::string_view::npos) val_end = attrs.size();
-        }
-        std::string_view id_val = attrs.substr(after, val_end - after);
-        if (id_val == sel.value) return true;
-        pos = val_end;
-      }
-      return false;
-    }
-    case CosmeticSelector::Kind::kAttr: {
-      // [data-ads] -> attribute must be present
-      if (FindCaseInsensitive(attrs, sel.value) != std::string_view::npos) return true;
-      return false;
-    }
-    case CosmeticSelector::Kind::kAttrPrefix: {
-      // [id^="yandex_rtb_"]
-      size_t eq = attrs.find('=');
-      if (eq == std::string_view::npos) return false;
-      std::string_view attr_name = attrs.substr(0, eq);
-      // Trim attr name
-      size_t astart = 0;
-      while (astart < attr_name.size() && std::isspace(static_cast<unsigned char>(attr_name[astart])))
-        ++astart;
-      size_t aend = attr_name.size();
-      while (aend > astart && std::isspace(static_cast<unsigned char>(attr_name[aend - 1])))
-        --aend;
-      attr_name = attr_name.substr(astart, aend - astart);
-      if (!FindCaseInsensitive(attr_name, sel.value.substr(0, sel.value.find('=')))) return false;
-      // Check value starts with prefix
-      size_t after_eq = eq + 1;
-      while (after_eq < attrs.size() && std::isspace(static_cast<unsigned char>(attrs[after_eq])))
-        ++after_eq;
-      if (after_eq >= attrs.size()) return false;
-      char quote = '\0';
-      if (attrs[after_eq] == '"' || attrs[after_eq] == '\'') quote = attrs[after_eq++];
-      size_t val_start = after_eq;
-      size_t val_end;
-      if (quote) {
-        val_end = attrs.find(quote, val_start);
-        if (val_end == std::string_view::npos) return false;
-      } else {
-        val_end = attrs.find_first_of(" \t\n\r\f>", val_start);
-        if (val_end == std::string_view::npos) val_end = attrs.size();
-      }
-      std::string_view val = attrs.substr(val_start, val_end - val_start);
-      std::string prefix = sel.value.substr(sel.value.find('"') + 1);
-      prefix = prefix.substr(0, prefix.find('"'));
-      if (val.compare(0, prefix.size(), prefix) == 0) return true;
-      return false;
-    }
-    case CosmeticSelector::Kind::kAttrContains: {
-      // [class*="yandex_rtb"]
-      if (FindCaseInsensitive(attrs, sel.value) != std::string_view::npos) return true;
-      return false;
-    }
-  }
-  return false;
-}
-
-CosmeticSelector ParseCosmeticSelector(std::string_view sel) {
-  CosmeticSelector cs;
-  if (sel.starts_with('.')) {
-    cs.kind = CosmeticSelector::Kind::kClass;
-    cs.value = std::string(sel.substr(1));
-  } else if (sel.starts_with('#')) {
-    cs.kind = CosmeticSelector::Kind::kId;
-    cs.value = std::string(sel.substr(1));
-  } else if (sel.starts_with('[') && sel.ends_with(']')) {
-    std::string_view inner = sel.substr(1, sel.size() - 2);
-    if (inner.ends_with('*')) {
-      cs.kind = CosmeticSelector::Kind::kAttrContains;
-      cs.value = std::string(inner.substr(0, inner.size() - 1));
-    } else if (inner.find('^=') != std::string_view::npos) {
-      cs.kind = CosmeticSelector::Kind::kAttrPrefix;
-      cs.value = std::string(inner);
-    } else {
-      cs.kind = CosmeticSelector::Kind::kAttr;
-      cs.value = std::string(inner);
-    }
-  }
-  return cs;
-}
-
-bool TagMatchesCosmeticSelectors(std::string_view tag_name,
-                                 std::string_view attrs,
-                                 const std::vector<CosmeticSelector>& selectors) {
-  for (const auto& sel : selectors) {
-    if (SelectorMatchesAttrs(attrs, sel)) return true;
-  }
-  return false;
 }
 
 std::string ExtractAttr(std::string_view attrs, std::string_view attr_name) {
@@ -304,16 +144,39 @@ CefResponseFilter::FilterStatus HtmlSanitizerFilter::Filter(
 std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
                                               const std::string& page_url,
                                               ShieldStats* stats) {
-  auto& adblock = AdBlockEngine::Instance();
-  adblock.EnsureDefaultFiltersLoaded();
+  auto& adblock = ublock::UBlockEngine::Instance();
+  adblock.LoadDefaultFilters();
+
+  // Extract hostname from page URL for cosmetic filter scoping.
+  std::string hostname;
+  {
+    const size_t scheme_pos = page_url.find("://");
+    if (scheme_pos != std::string::npos) {
+      std::string_view rest = page_url.substr(scheme_pos + 3);
+      const size_t slash_pos = rest.find('/');
+      std::string_view authority = (slash_pos == std::string::npos)
+                                       ? rest
+                                       : rest.substr(0, slash_pos);
+      if (const size_t at_pos = authority.rfind('@');
+          at_pos != std::string_view::npos) {
+        authority.remove_prefix(at_pos + 1);
+      }
+      if (const size_t colon_pos = authority.rfind(':');
+          colon_pos != std::string_view::npos) {
+        authority = authority.substr(0, colon_pos);
+      }
+      hostname.assign(authority);
+      std::transform(hostname.begin(), hostname.end(), hostname.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+  }
 
   std::string out;
   out.reserve(raw_html.size() + 256);
 
   uint64_t local_blocked = 0;
-  bool style_injected = false;
   bool cosmetic_injected = false;
-  std::string cosmetic_css = adblock.GetCosmeticCss(page_url);
+  std::string cosmetic_css = adblock.GetCosmeticCss(hostname);
   size_t pos = 0;
   const std::string_view view(raw_html);
 
@@ -324,30 +187,9 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
     cosmetic_injected = true;
   }
 
-  // Parse cosmetic selectors into matchers so we can remove matching
-  // elements from the DOM during sanitization (uBlock Origin html-filtering).
-  std::vector<CosmeticSelector> cosmetic_selectors;
-  {
-    size_t cpos = 0;
-    while (cpos < cosmetic_css.size()) {
-      size_t obrace = cosmetic_css.find('{', cpos);
-      if (obrace == std::string_view::npos) break;
-      std::string_view sel = cosmetic_css.substr(cpos, obrace - cpos);
-      // Trim trailing whitespace/comma
-      while (!sel.empty() && std::isspace(static_cast<unsigned char>(sel.back())))
-        sel.remove_suffix(1);
-      if (!sel.empty()) {
-        CosmeticSelector cs = ParseCosmeticSelector(sel);
-        if (cs.kind != CosmeticSelector::Kind::kClass ||
-            !cs.value.empty()) {
-          cosmetic_selectors.push_back(std::move(cs));
-        }
-      }
-      size_t cbrace = cosmetic_css.find('}', obrace);
-      if (cbrace == std::string_view::npos) break;
-      cpos = cbrace + 1;
-    }
-  }
+  // Get DOM removal selectors for this hostname (uBlock Origin html-filtering).
+  std::vector<std::string> dom_selectors =
+      adblock.GetDomRemovalSelectors(hostname);
 
   while (pos < view.size()) {
     const size_t lt = view.find('<', pos);
@@ -361,7 +203,7 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
     // html-filtering): remove any element whose attributes match a cosmetic
     // selector, e.g. <ins class="adsbygoogle">, <div id="yandex_rtb_...">.
     bool removed_by_cosmetic = false;
-    if (!cosmetic_selectors.empty() && lt + 1 < view.size() &&
+    if (!dom_selectors.empty() && lt + 1 < view.size() &&
         view[lt + 1] != '/' && view[lt + 1] != '!' && view[lt + 1] != '?') {
       const size_t gt = view.find('>', lt);
       if (gt != std::string_view::npos) {
@@ -377,12 +219,131 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
         // Skip self-closing tags
         bool self_closing = false;
         if (!attrs.empty() && attrs.back() == '/') self_closing = true;
-        if (TagMatchesCosmeticSelectors(tag_name, attrs, cosmetic_selectors)) {
+        // Check against DOM removal selectors
+        bool matched = false;
+        for (const auto& sel : dom_selectors) {
+          // Simple selector matching: .class, #id, [attr], [attr^=val], [attr*=val]
+          bool sel_match = false;
+          if (sel.starts_with('.')) {
+            // class match
+            std::string_view class_val = sel.substr(1);
+            if (FindCaseInsensitive(attrs, "class") != std::string_view::npos) {
+              // Check if class attribute contains the value
+              size_t cpos = FindCaseInsensitive(attrs, "class");
+              if (cpos != std::string_view::npos) {
+                size_t after = cpos + 5;
+                while (after < attrs.size() &&
+                       std::isspace(static_cast<unsigned char>(attrs[after])))
+                  ++after;
+                if (after < attrs.size() && attrs[after] == '=') {
+                  ++after;
+                  while (after < attrs.size() &&
+                         std::isspace(static_cast<unsigned char>(attrs[after])))
+                    ++after;
+                  if (after < attrs.size() &&
+                      (attrs[after] == '"' || attrs[after] == '\'')) {
+                    char quote = attrs[after++];
+                    size_t end = attrs.find(quote, after);
+                    if (end != std::string_view::npos) {
+                      std::string_view class_content =
+                          attrs.substr(after, end - after);
+                      if (class_content.find(class_val) !=
+                          std::string_view::npos) {
+                        sel_match = true;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          } else if (sel.starts_with('#')) {
+            // id match
+            std::string_view id_val = sel.substr(1);
+            size_t ipos = FindCaseInsensitive(attrs, "id");
+            if (ipos != std::string_view::npos) {
+              size_t after = ipos + 2;
+              while (after < attrs.size() &&
+                     std::isspace(static_cast<unsigned char>(attrs[after])))
+                ++after;
+              if (after < attrs.size() && attrs[after] == '=') {
+                ++after;
+                while (after < attrs.size() &&
+                       std::isspace(static_cast<unsigned char>(attrs[after])))
+                  ++after;
+                if (after < attrs.size() &&
+                    (attrs[after] == '"' || attrs[after] == '\'')) {
+                  char quote = attrs[after++];
+                  size_t end = attrs.find(quote, after);
+                  if (end != std::string_view::npos) {
+                    std::string_view id_content =
+                        attrs.substr(after, end - after);
+                    if (id_content == id_val) sel_match = true;
+                  }
+                }
+              }
+            }
+          } else if (sel.starts_with('[') && sel.ends_with(']')) {
+            // attribute match
+            std::string_view inner = sel.substr(1, sel.size() - 2);
+            if (inner.ends_with('*')) {
+              // [attr*=val] contains
+              std::string_view attr_name = inner.substr(0, inner.size() - 1);
+              size_t eq = attr_name.find('=');
+              if (eq != std::string_view::npos) {
+                attr_name = attr_name.substr(0, eq);
+                std::string_view val = inner.substr(eq + 1, inner.size() - eq - 2);
+                // trim quotes
+                if (!val.empty() && (val.front() == '"' || val.front() == '\''))
+                  val.remove_prefix(1);
+                if (!val.empty() && (val.back() == '"' || val.back() == '\''))
+                  val.remove_suffix(1);
+                if (FindCaseInsensitive(attrs, val) != std::string_view::npos)
+                  sel_match = true;
+              }
+            } else if (inner.find("^=") != std::string_view::npos) {
+              // [attr^=val] starts with
+              size_t eq = inner.find("^=");
+              std::string_view attr_name = inner.substr(0, eq);
+              std::string_view val = inner.substr(eq + 2);
+              if (!val.empty() && (val.front() == '"' || val.front() == '\''))
+                val.remove_prefix(1);
+              if (!val.empty() && (val.back() == '"' || val.back() == '\''))
+                val.remove_suffix(1);
+              // Check if any attribute starts with val
+              size_t apos = 0;
+              while ((apos = attrs.find('=', apos)) != std::string_view::npos) {
+                size_t vstart = apos + 1;
+                while (vstart < attrs.size() &&
+                       std::isspace(static_cast<unsigned char>(attrs[vstart])))
+                  ++vstart;
+                if (vstart < attrs.size() &&
+                    (attrs[vstart] == '"' || attrs[vstart] == '\'')) {
+                  char quote = attrs[vstart++];
+                  size_t vend = attrs.find(quote, vstart);
+                  if (vend != std::string_view::npos) {
+                    std::string_view vcontent =
+                        attrs.substr(vstart, vend - vstart);
+                    if (vcontent.compare(0, val.size(), val) == 0) {
+                      sel_match = true;
+                      break;
+                    }
+                  }
+                }
+                apos++;
+              }
+            } else {
+              // [attr] presence
+              if (FindCaseInsensitive(attrs, inner) != std::string_view::npos)
+                sel_match = true;
+            }
+          }
+          if (sel_match) { matched = true; break; }
+        }
+        if (matched) {
           ++local_blocked;
           if (self_closing) {
             pos = gt + 1;
           } else {
-            // Find closing tag
             std::string close_tag = "</";
             close_tag.append(tag_name);
             close_tag.push_back('>');
@@ -412,7 +373,7 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
         bool drop = false;
         if (!src.empty()) {
           const std::string abs = ResolveUrl(src, page_url);
-          if (adblock.IsUrlBlocked(abs, "script").blocked) drop = true;
+          if (adblock.IsUrlBlocked("", abs, "script").blocked) drop = true;
         } else if (adblock.IsInlineTrackerScript(body)) {
           drop = true;
         }
@@ -457,7 +418,7 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
             IsTinyDimension(ExtractAttr(attrs, "width")) &&
             IsTinyDimension(ExtractAttr(attrs, "height"));
         if (!src.empty() &&
-            (is_tiny || adblock.IsUrlBlocked(ResolveUrl(src, page_url), "image").blocked)) {
+            (is_tiny || adblock.IsUrlBlocked("", ResolveUrl(src, page_url), "image").blocked)) {
           ++local_blocked;
           pos = end + 1;
           continue;
@@ -486,7 +447,7 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
         const std::string_view attrs = view.substr(lt + 7, open_end - (lt + 7));
         const std::string data = ExtractAttr(attrs, "data");
         const bool blocked = !data.empty() &&
-            adblock.IsUrlBlocked(ResolveUrl(data, page_url), "image").blocked;
+            adblock.IsUrlBlocked("", ResolveUrl(data, page_url), "image").blocked;
         if (blocked) {
           ++local_blocked;
           pos = close_tag + 9;
@@ -506,7 +467,7 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
         const std::string_view attrs = view.substr(lt + 6, end - (lt + 6));
         const std::string src = ExtractAttr(attrs, "src");
         if (!src.empty() &&
-            adblock.IsUrlBlocked(ResolveUrl(src, page_url), "image").blocked) {
+            adblock.IsUrlBlocked("", ResolveUrl(src, page_url), "image").blocked) {
           ++local_blocked;
           pos = end + 1;
           continue;
@@ -533,7 +494,7 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
               const std::string_view iattrs = inner.substr(ip + 4, tgt - (ip + 4));
               const std::string isrc = ExtractAttr(iattrs, "src");
               if (!isrc.empty() &&
-                  adblock.IsUrlBlocked(ResolveUrl(isrc, page_url), "image").blocked) {
+                  adblock.IsUrlBlocked("", ResolveUrl(isrc, page_url), "image").blocked) {
                 drop_noscript = true;
                 break;
               }
@@ -561,25 +522,6 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
           pos = end + 1;
           continue;
         }
-      }
-    }
-
-    // Inject optimization style right after <head...>
-    if (!style_injected &&
-        FindCaseInsensitive(view.substr(lt, std::min<size_t>(6, view.size() - lt)), "<head") == 0 &&
-        (lt + 5 >= view.size() || std::isspace(static_cast<unsigned char>(view[lt + 5])) ||
-         view[lt + 5] == '>')) {
-      const size_t end = view.find('>', lt);
-      if (end != std::string_view::npos) {
-        out.append(view.substr(lt, end - lt + 1));
-        out.append(kInjectedStyle);
-        if (!cosmetic_css.empty() && !cosmetic_injected) {
-          out.append(cosmetic_css);
-          cosmetic_injected = true;
-        }
-        style_injected = true;
-        pos = end + 1;
-        continue;
       }
     }
 

@@ -25,10 +25,6 @@ set(KESTREL_SOURCES
   src/main.cpp
   src/kestrel_app.h
   src/kestrel_app.cpp
-  src/adblock_engine.h
-  src/adblock_engine.cpp
-  src/filter_list.h
-  src/filter_list.cpp
   src/fast_asset_cache.h
   src/fast_asset_cache.cpp
   src/html_sanitizer_filter.h
@@ -37,6 +33,20 @@ set(KESTREL_SOURCES
   src/kestrel_request_handler.cpp
   src/kestrel_client.h
   src/kestrel_client.cpp
+  src/ublock/uri_utils.h
+  src/ublock/uri_utils.cpp
+  src/ublock/static_ext_filtering_db.h
+  src/ublock/static_ext_filtering_db.cpp
+  src/ublock/filter_parser.h
+  src/ublock/filter_parser.cpp
+  src/ublock/dynamic_net_filtering.h
+  src/ublock/dynamic_net_filtering.cpp
+  src/ublock/cosmetic_filtering.h
+  src/ublock/cosmetic_filtering.cpp
+  src/ublock/html_filtering.h
+  src/ublock/html_filtering.cpp
+  src/ublock/ublock_engine.h
+  src/ublock/ublock_engine.cpp
 )
 
 add_executable(kestrel WIN32 ${KESTREL_SOURCES})
