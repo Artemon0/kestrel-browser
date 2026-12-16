@@ -1,6 +1,6 @@
 #pragma once
 
-#include "adblock_engine.h"
+#include "ublock/ublock_engine.h"
 #include "fast_asset_cache.h"
 #include "include/cef_app.h"
 
@@ -19,7 +19,7 @@ class KestrelApp : public CefApp, public CefBrowserProcessHandler {
   void OnContextInitialized() override;
 
  private:
-  ShieldStats stats_;
+  ublock::ShieldStats stats_;
   FastAssetCache cache_;
 
   IMPLEMENT_REFCOUNTING(KestrelApp);

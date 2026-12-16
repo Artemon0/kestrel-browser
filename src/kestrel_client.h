@@ -1,7 +1,7 @@
 #pragma once
 
 #include <list>
-#include "adblock_engine.h"
+#include "ublock/ublock_engine.h"
 #include "fast_asset_cache.h"
 #include "include/cef_client.h"
 #include "kestrel_request_handler.h"
@@ -12,7 +12,7 @@ class KestrelClient : public CefClient,
                       public CefLifeSpanHandler,
                       public CefDisplayHandler {
  public:
-  KestrelClient(ShieldStats* stats, FastAssetCache* cache);
+  KestrelClient(ublock::ShieldStats* stats, FastAssetCache* cache);
 
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }

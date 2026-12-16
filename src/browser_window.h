@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "adblock_engine.h"
+#include "ublock/ublock_engine.h"
 #include "fast_asset_cache.h"
 #include "omnibox_popup.h"
 #include "tab_engine.h"
@@ -14,7 +14,7 @@ namespace kestrel {
 
 class BrowserWindow {
  public:
-  BrowserWindow(HINSTANCE instance, ShieldStats* stats, FastAssetCache* cache);
+  BrowserWindow(HINSTANCE instance, ublock::ShieldStats* stats, FastAssetCache* cache);
   ~BrowserWindow();
 
   bool Create(int width = 1280, int height = 820);
@@ -49,7 +49,7 @@ class BrowserWindow {
   RECT GetOmniboxPillScreenRect() const;
 
   HINSTANCE instance_;
-  ShieldStats* stats_;
+  ublock::ShieldStats* stats_;
   FastAssetCache* cache_;
 
   HWND hwnd_ = nullptr;

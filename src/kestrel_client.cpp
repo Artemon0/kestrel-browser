@@ -5,7 +5,7 @@
 
 namespace kestrel {
 
-KestrelClient::KestrelClient(ShieldStats* stats, FastAssetCache* cache)
+KestrelClient::KestrelClient(ublock::ShieldStats* stats, FastAssetCache* cache)
     : request_handler_(new KestrelRequestHandler(stats, cache)) {}
 
 void KestrelClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {

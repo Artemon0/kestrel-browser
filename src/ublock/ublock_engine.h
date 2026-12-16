@@ -16,12 +16,20 @@ namespace ublock {
 struct ShieldStats {
   std::atomic<uint64_t> blocked_count{0};
   std::atomic<uint64_t> bytes_saved{0};
+  std::atomic<uint64_t> cache_hits{0};
   std::atomic<bool> enabled{true};
 };
 
 struct BlockDecision {
   bool blocked = false;
   std::string rule;
+  std::string redirect_url;    // For $redirect= rules
+  std::string replace_pattern; // For $replace= rules
+  std::string replace_replacement;
+  std::vector<std::string> removeparams; // For $removeparam= rules
+  std::vector<std::string> jsonprune_paths; // For $jsonprune= rules
+  std::string scriptlet_name;  // For ##+js() rules
+  std::vector<std::string> scriptlet_args;
 };
 
 // UBlockEngine - main uBlock Origin port facade.
@@ -34,7 +42,14 @@ class UBlockEngine {
   void LoadFilterList(std::string_view list_text,
                       std::string_view list_name = "user");
 
-  // Load built-in default filters.
+  // Load filter list from file.
+  bool LoadFilterListFromFile(std::string_view file_path,
+                              std::string_view list_name = "file");
+
+  // Load all built-in uBlock filter lists from resources directory.
+  void LoadBuiltinFilterLists() const;
+
+  // Load built-in default filters (legacy minimal set).
   void LoadDefaultFilters() const;
 
   // Network filtering: returns true if the URL should be blocked.
@@ -51,6 +66,15 @@ class UBlockEngine {
 
   // Selectors to remove from DOM for this hostname.
   std::vector<std::string> GetDomRemovalSelectors(
+      std::string_view hostname) const;
+
+  // Scriptlets to execute for this hostname (procedural cosmetic filters).
+  struct ScriptletInfo {
+    std::string name;
+    std::vector<std::string> args;
+    std::string domain;
+  };
+  std::vector<ScriptletInfo> GetScriptletsForHostname(
       std::string_view hostname) const;
 
   // Strip tracking parameters from URL.
@@ -71,6 +95,9 @@ class UBlockEngine {
   CosmeticFiltering cosmetic_filter_;
   HtmlFiltering html_filter_;
   mutable ShieldStats stats_;
+  
+  // Track which built-in lists have been loaded
+  mutable bool builtin_lists_loaded_ = false;
 };
 
 }  // namespace ublock

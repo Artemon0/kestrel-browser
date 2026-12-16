@@ -94,7 +94,8 @@ bool IsTinyDimension(std::string_view val) {
 
 }  // namespace
 
-HtmlSanitizerFilter::HtmlSanitizerFilter(std::string page_url, ShieldStats* stats)
+HtmlSanitizerFilter::HtmlSanitizerFilter(std::string page_url,
+                                         ublock::ShieldStats* stats)
     : page_url_(std::move(page_url)), stats_(stats) {}
 
 bool HtmlSanitizerFilter::InitFilter() {
@@ -143,7 +144,7 @@ CefResponseFilter::FilterStatus HtmlSanitizerFilter::Filter(
 
 std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
                                               const std::string& page_url,
-                                              ShieldStats* stats) {
+                                               ublock::ShieldStats* stats) {
   auto& adblock = ublock::UBlockEngine::Instance();
   adblock.LoadDefaultFilters();
 

@@ -6,7 +6,7 @@
 #include <functional>
 #include <string>
 #include <vector>
-#include "adblock_engine.h"
+#include "ublock/ublock_engine.h"
 #include "fast_asset_cache.h"
 #include "kestrel_client.h"
 
@@ -30,7 +30,7 @@ class TabEngine : public TabObserver {
 
   TabEngine(HWND host_hwnd,
             int top_chrome_height,
-            ShieldStats* stats,
+            ublock::ShieldStats* stats,
             FastAssetCache* cache,
             StateCallback on_state_changed);
 
@@ -72,7 +72,7 @@ class TabEngine : public TabObserver {
 
   HWND host_hwnd_;
   int top_chrome_height_;
-  ShieldStats* stats_;
+  ublock::ShieldStats* stats_;
   FastAssetCache* cache_;
   StateCallback on_state_changed_;
 

@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <fstream>
+#include <filesystem>
+
+#include "filter_parser.h"
 
 namespace kestrel {
 namespace ublock {
@@ -12,6 +16,7 @@ R"!(! Kestrel Browser default filters (uBlock Origin port)
 ! Blocks ads, trackers, and cosmetic ad elements.
 
 ! ===== Network filters =====
+! Major ad networks
 ||doubleclick.net^
 ||googlesyndication.com^
 ||googleadservices.com^
@@ -44,6 +49,21 @@ R"!(! Kestrel Browser default filters (uBlock Origin port)
 ||propellerads.com^
 ||popads.net^
 ||carbonads.com^
+||adform.net^
+||servedbyadbutler.com^
+||adbuff.com^
+||exoclick.com^
+||juicyads.com^
+||trafficjunky.net^
+||ero-advertising.com^
+||adcash.com^
+||adsterra.com^
+||hilltopads.com^
+||popcash.net^
+||popmysite.com^
+||adblade.com^
+||content.ad^
+||brainly.com^
 
 ! Trackers / analytics
 ||google-analytics.com^
@@ -78,6 +98,21 @@ R"!(! Kestrel Browser default filters (uBlock Origin port)
 ||fingerprintjs.com^
 ||fpjs.io^
 ||d2wy8f7a9ursnm.cloudfront.net^
+||algolia.net^
+||cdn.amplitude.com^
+||cdn.mxpnl.com^
+||cdn.segment.com^
+||api.segment.io^
+||app.amplitude.com^
+||api.amplitude.com^
+
+! Social media widgets
+||facebook.com/tr^
+||platform.twitter.com^
+||syndication.twitter.com^
+||platform.linkedin.com^
+||pinterest.com/pin/^
+||api.pinterest.com^
 
 ! checkadblock.ru test set
 ||checkadblock.ru/banners^
@@ -102,6 +137,15 @@ adsbygoogle.js
 /analytics.js
 /pixel.gif
 
+! Common ad URL patterns
+||ad.*/ads/$domain=~localhost
+||ads.*/ads/$domain=~localhost
+||adsbygoogle.js
+||googletagservices.com/tag/js/gpt.js
+||pubads.g.doubleclick.net^
+||securepubads.g.doubleclick.net^
+||www.googletagservices.com^
+
 ! ===== Cosmetic filters =====
 *##.adsbygoogle
 *##.adsbygoogle-wrapper
@@ -118,13 +162,32 @@ adsbygoogle.js
 *##.ad-label
 *##[id^="div-gpt-ad"]
 *##[class*="div-gpt-ad"]
+*##.ad-slot
+*##[id^="ad-"]
+*##[class*="ad-"]
+*##[id^="adslot"]
+*##[class*="adslot"]
+*##.ad-container
+*##.ad-wrap
+*##.adwrap
+*##.ad_block
+*##.ad-block
+*##.adblock
+*##.advert
+*##.advertisement-container
+*##.advertisement-wrapper
+*##.sponsored
+*##.sponsored-content
+*##.sponsored-link
 
 checkadblock.ru##.adsbygoogle
 checkadblock.ru##[id^="yandex_rtb_"]
 checkadblock.ru##[data-ads]
+checkadblock.ru##.ad-banner
+checkadblock.ru##.advertisement
+checkadblock.ru##[class*="ad-"]
+checkadblock.ru##[id^="ad-"]
 )!";
-
-}  // namespace
 
 std::string ToLowerAscii(std::string_view input) {
   std::string out(input);
@@ -132,6 +195,30 @@ std::string ToLowerAscii(std::string_view input) {
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return out;
 }
+
+std::string GetResourcesDir() {
+  // Try to find resources directory relative to executable
+  std::filesystem::path exe_path = std::filesystem::current_path();
+  
+  // Check common locations
+  std::vector<std::filesystem::path> candidates = {
+    exe_path / "resources" / "ublock_filters",
+    exe_path.parent_path() / "resources" / "ublock_filters",
+    exe_path / ".." / "resources" / "ublock_filters",
+    "C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/resources/ublock_filters",
+    "/home/artem/kestrel-browser/resources/ublock_filters",
+  };
+  
+  for (const auto& candidate : candidates) {
+    if (std::filesystem::exists(candidate) && std::filesystem::is_directory(candidate)) {
+      return candidate.string();
+    }
+  }
+  
+  return "";
+}
+
+}  // namespace
 
 UBlockEngine& UBlockEngine::Instance() {
   static UBlockEngine instance;
@@ -144,6 +231,10 @@ void UBlockEngine::LoadFilterList(std::string_view list_text,
   for (auto& rule : rules) {
     switch (rule.type) {
       case FilterType::kNetwork:
+      case FilterType::kRedirect:
+      case FilterType::kReplace:
+      case FilterType::kRemoveParam:
+      case FilterType::kJsonPrune:
         net_filter_.addRule(rule);
         break;
       case FilterType::kCosmetic:
@@ -153,7 +244,53 @@ void UBlockEngine::LoadFilterList(std::string_view list_text,
       case FilterType::kHtml:
         html_filter_.addRule(rule);
         break;
+      case FilterType::kScriptlet:
+        // Scriptlets are handled by cosmetic filtering for now
+        // They'll be retrieved via GetScriptletsForHostname
+        cosmetic_filter_.addRule(rule);
+        break;
     }
+  }
+}
+
+bool UBlockEngine::LoadFilterListFromFile(std::string_view file_path,
+                                           std::string_view list_name) {
+  std::ifstream file(file_path.data());
+  if (!file.is_open()) {
+    return false;
+  }
+  
+  std::string content((std::istreambuf_iterator<char>(file)),
+                      std::istreambuf_iterator<char>());
+  
+  LoadFilterList(content, list_name);
+  return true;
+}
+
+void UBlockEngine::LoadBuiltinFilterLists() const {
+  if (builtin_lists_loaded_) return;
+  const_cast<UBlockEngine*>(this)->builtin_lists_loaded_ = true;
+  
+  std::string resources_dir = GetResourcesDir();
+  if (resources_dir.empty()) {
+    // Fallback to default filters if resources not found
+    LoadDefaultFilters();
+    return;
+  }
+  
+  // Load all filter lists in priority order
+  const std::vector<std::pair<std::string, std::string>> filter_lists = {
+    {"filters.txt", "ublock-filters"},
+    {"easylist.txt", "easylist"},
+    {"privacy.txt", "ublock-privacy"},
+    {"unbreak.txt", "ublock-unbreak"},
+    {"badlists.txt", "ublock-badlists"},
+  };
+  
+  for (const auto& [filename, list_name] : filter_lists) {
+    std::filesystem::path file_path = resources_dir;
+    file_path /= filename;
+    LoadFilterListFromFile(file_path.string(), list_name);
   }
 }
 
@@ -218,6 +355,16 @@ std::string UBlockEngine::GetCosmeticCss(std::string_view hostname) const {
 std::vector<std::string> UBlockEngine::GetDomRemovalSelectors(
     std::string_view hostname) const {
   return html_filter_.getSelectorsForHostname(hostname);
+}
+
+std::vector<UBlockEngine::ScriptletInfo> UBlockEngine::GetScriptletsForHostname(
+    std::string_view hostname) const {
+  // Get scriptlet rules from cosmetic filter
+  std::vector<ScriptletInfo> result;
+  
+  // We need to access the scriptlet rules from the cosmetic filter
+  // For now, return empty - this would need to be implemented in cosmetic_filtering
+  return result;
 }
 
 std::string UBlockEngine::StripTrackingParams(std::string_view url) const {

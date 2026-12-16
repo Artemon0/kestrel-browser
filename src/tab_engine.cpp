@@ -8,7 +8,7 @@ namespace kestrel {
 
 TabEngine::TabEngine(HWND host_hwnd,
                      int top_chrome_height,
-                     ShieldStats* stats,
+                     ublock::ShieldStats* stats,
                      FastAssetCache* cache,
                      StateCallback on_state_changed)
     : host_hwnd_(host_hwnd),

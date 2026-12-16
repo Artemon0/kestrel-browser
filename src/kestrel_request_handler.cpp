@@ -137,7 +137,7 @@ class CacheCaptureFilter : public CefResponseFilter {
 
 }  // namespace
 
-KestrelResourceRequestHandler::KestrelResourceRequestHandler(ShieldStats* stats,
+KestrelResourceRequestHandler::KestrelResourceRequestHandler(ublock::ShieldStats* stats,
                                                              FastAssetCache* cache)
     : stats_(stats), cache_(cache) {}
 
@@ -147,7 +147,7 @@ KestrelResourceRequestHandler::OnBeforeResourceLoad(
     CefRefPtr<CefFrame> frame,
     CefRefPtr<CefRequest> request,
     CefRefPtr<CefCallback> /*callback*/) {
-  if (stats_ == nullptr || !stats_->shield_enabled.load(std::memory_order_relaxed)) {
+  if (stats_ == nullptr || !stats_->enabled.load(std::memory_order_relaxed)) {
     return RV_CONTINUE;
   }
 
@@ -204,7 +204,7 @@ CefRefPtr<CefResponseFilter> KestrelResourceRequestHandler::GetResourceResponseF
   const std::string url = request->GetURL().ToString();
 
   if (mime.find("text/html") != std::string::npos) {
-    if (stats_ != nullptr && stats_->shield_enabled.load(std::memory_order_relaxed)) {
+    if (stats_ != nullptr && stats_->enabled.load(std::memory_order_relaxed)) {
       return new HtmlSanitizerFilter(url, stats_);
     }
     return nullptr;
@@ -223,7 +223,8 @@ CefRefPtr<CefResponseFilter> KestrelResourceRequestHandler::GetResourceResponseF
   return nullptr;
 }
 
-KestrelRequestHandler::KestrelRequestHandler(ShieldStats* stats, FastAssetCache* cache)
+KestrelRequestHandler::KestrelRequestHandler(ublock::ShieldStats* stats,
+                                             FastAssetCache* cache)
     : resource_handler_(new KestrelResourceRequestHandler(stats, cache)) {}
 
 CefRefPtr<CefResourceRequestHandler> KestrelRequestHandler::GetResourceRequestHandler(

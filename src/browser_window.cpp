@@ -55,7 +55,7 @@ void DrawRoundedBox(HDC hdc,
 }  // namespace
 
 BrowserWindow::BrowserWindow(HINSTANCE instance,
-                             ShieldStats* stats,
+                             ublock::ShieldStats* stats,
                              FastAssetCache* cache)
     : instance_(instance), stats_(stats), cache_(cache) {}
 

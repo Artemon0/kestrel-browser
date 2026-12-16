@@ -33,6 +33,16 @@ class CosmeticFiltering {
   std::vector<std::string> getSelectorsForHostname(
       std::string_view hostname) const;
 
+  // Get scriptlet rules for a page hostname (procedural cosmetic filters).
+  struct ScriptletInfo {
+    std::string name;
+    std::vector<std::string> args;
+    std::string domain;
+    bool is_exception = false;
+  };
+  std::vector<ScriptletInfo> getScriptletsForHostname(
+      std::string_view hostname) const;
+
   size_t ruleCount() const { return specific_filters_.size() + generic_filters_.size(); }
 
  private:
@@ -41,10 +51,20 @@ class CosmeticFiltering {
     bool is_exception = false;
   };
 
+  struct ScriptletEntry {
+    std::string name;
+    std::vector<std::string> args;
+    bool is_exception = false;
+  };
+
   // Specific hostname -> selectors
   StaticExtFilteringHostnameDB specific_filters_;
   // Generic (all hostnames) selectors
   std::vector<std::string> generic_filters_;
+  // Specific hostname -> scriptlets
+  StaticExtFilteringHostnameDB specific_scriptlets_;
+  // Generic (all hostnames) scriptlets
+  std::vector<ScriptletEntry> generic_scriptlets_;
   std::atomic<uint64_t> accepted_count_{0};
 
   std::vector<std::string> collectSelectors(std::string_view hostname) const;

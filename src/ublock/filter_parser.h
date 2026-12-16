@@ -11,6 +11,11 @@ enum class FilterType {
   kNetwork,
   kCosmetic,
   kHtml,
+  kScriptlet,      // ##+js(...) procedural cosmetic filters
+  kRedirect,       // $redirect= network redirect
+  kReplace,        // $replace= response body replacement
+  kRemoveParam,    // $removeparam= URL parameter removal
+  kJsonPrune,      // $jsonprune= JSON response pruning
 };
 
 enum class FilterOption {
@@ -21,6 +26,33 @@ enum class FilterOption {
   kFont,
   kXhr,
   kThirdParty,
+  kDocument,
+  kFrame,
+  kSubdocument,
+  kPing,
+  kXmlHttpRequest,
+  kWebsocket,
+  kMedia,
+  kFontResource,
+  kOther,
+  kPopup,
+  kGenerichide,
+  kGenericblock,
+  kMatchCase,
+  kImportant,
+  kBadFilter,
+  kAll,
+  kFirstParty,
+  kThirdParty,
+  kCsp,
+  kCspReport,
+  kCookie,
+  kDnl,
+  kHsts,
+  kRedirect,
+  kReplace,
+  kRemoveParam,
+  kJsonPrune,
 };
 
 struct FilterRule {
@@ -40,6 +72,36 @@ struct FilterRule {
   // Cosmetic/HTML fields
   std::string selector;         // CSS selector
   std::string cosmetic_domain;  // domain scope (empty = all domains)
+
+  // Scriptlet filter fields (##+js(name, args...))
+  std::string scriptlet_name;
+  std::vector<std::string> scriptlet_args;
+
+  // Redirect filter fields ($redirect=resource)
+  std::string redirect_resource;
+
+  // Replace filter fields ($replace=pattern/replacement/)
+  std::string replace_pattern;
+  std::string replace_replacement;
+
+  // RemoveParam filter fields ($removeparam=param1|param2)
+  std::vector<std::string> removeparam_params;
+
+  // JSON Prune filter fields ($jsonprune=path1 path2 ...)
+  std::vector<std::string> jsonprune_paths;
+
+  // CSP filter fields ($csp=...)
+  std::string csp_value;
+
+  // Cookie filter fields ($cookie=...)
+  std::string cookie_value;
+
+  // General options
+  bool is_exception = false;    // @@ exception filter
+  bool is_important = false;    // $important option
+  bool match_case = false;      // $match-case option
+  bool first_party = false;     // $1p / $first-party
+  bool third_party = false;     // $3p / $third-party
 };
 
 // Parses Adblock Plus / uBlock Origin filter list text into rules.

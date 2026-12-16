@@ -5,12 +5,19 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 
 #include "filter_parser.h"
 #include "static_ext_filtering_db.h"
 
 namespace kestrel {
 namespace ublock {
+
+// Match result with detailed filter information
+struct NetFilterMatch {
+  bool matched = false;
+  FilterRule matched_rule;
+};
 
 // DynamicNetFiltering - network request filtering engine.
 // Port of uBlock Origin's dynamic-net-filtering.js to C++.
@@ -27,6 +34,12 @@ class DynamicNetFiltering {
   // src_hostname - the page's hostname (first party)
   // des_hostname - the resource's hostname
   // type - resource type: "", "script", "image", "stylesheet", "font", "xhr"
+  // Returns detailed match information if blocked
+  std::optional<NetFilterMatch> matchUrl(std::string_view src_hostname,
+                                          std::string_view des_hostname,
+                                          std::string_view type) const;
+
+  // Legacy method for backward compatibility
   bool shouldBlock(std::string_view src_hostname,
                    std::string_view des_hostname,
                    std::string_view type) const;
@@ -50,6 +63,11 @@ class DynamicNetFiltering {
 
   bool matchRule(const NetRule& nr, std::string_view src_hostname,
                  std::string_view des_hostname, std::string_view type) const;
+  
+  std::optional<NetFilterMatch> findMatchingRule(
+      std::string_view src_hostname,
+      std::string_view des_hostname,
+      std::string_view type) const;
 };
 
 }  // namespace ublock
