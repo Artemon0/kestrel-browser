@@ -9,12 +9,6 @@
 namespace kestrel {
 namespace {
 
-constexpr const char* kInjectedStyle =
-    "<style data-kestrel-layout=\"true\">"
-    "section,article,footer,main>div{content-visibility:auto;contain-intrinsic-size:auto 500px;}"
-    "#onetrust-banner-sdk,.qc-cmp2-container,#CybotCookiebotDialog,.fc-consent-root{display:none!important;}"
-    "</style>";
-
 size_t FindCaseInsensitive(std::string_view haystack, std::string_view needle, size_t start = 0) {
   if (needle.empty() || start >= haystack.size()) return std::string_view::npos;
   auto it = std::search(
@@ -176,7 +170,6 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
   out.reserve(raw_html.size() + 256);
 
   uint64_t local_blocked = 0;
-  bool cosmetic_injected = false;
   std::string cosmetic_css = adblock.GetCosmeticCss(hostname);
   size_t pos = 0;
   const std::string_view view(raw_html);
@@ -185,7 +178,6 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
   // applies before the page renders (uBlock Origin injects at document_start).
   if (!cosmetic_css.empty()) {
     out.append(cosmetic_css);
-    cosmetic_injected = true;
   }
 
   // Get DOM removal selectors for this hostname (uBlock Origin html-filtering).
@@ -304,7 +296,6 @@ std::string HtmlSanitizerFilter::SanitizeHtml(const std::string& raw_html,
             } else if (inner.find("^=") != std::string_view::npos) {
               // [attr^=val] starts with
               size_t eq = inner.find("^=");
-              std::string_view attr_name = inner.substr(0, eq);
               std::string_view val = inner.substr(eq + 2);
               if (!val.empty() && (val.front() == '"' || val.front() == '\''))
                 val.remove_prefix(1);

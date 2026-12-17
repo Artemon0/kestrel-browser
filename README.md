@@ -63,11 +63,12 @@ Icons (`resources/kestrel.ico`, `resources/kestrel.png`) are generated from `res
 # 1. Install build dependencies (Debian/Ubuntu)
 sudo apt-get update
 sudo apt-get install -y build-essential cmake ninja-build pkg-config \
-  libx11-dev libgdk-pixbuf-2.0-dev libgtk-3-0 \
-  libnss3 libatk1.0-0 libatk-bridge2.0-0 \
-  libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
-  libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64
-# On Ubuntu 22.04 / Debian use libasound2 instead of libasound2t64.
+  libgtk-3-dev libgdk-pixbuf-2.0-dev \
+  libx11-dev libxext-dev libxrender-dev libxi-dev libxtst-dev \
+  libnss3-dev libatk1.0-dev libatk-bridge2.0-dev libcups2-dev \
+  libdrm-dev libxkbcommon-dev libxcomposite-dev libxdamage-dev \
+  libxfixes-dev libxrandr-dev libgbm-dev \
+  libpango1.0-dev libcairo2-dev libasound2-dev
 
 # 2. Download the latest stable CEF Linux x64 minimal SDK into third_party/cef
 chmod +x scripts/setup-cef.sh scripts/package-linux.sh

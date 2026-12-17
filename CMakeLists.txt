@@ -32,6 +32,14 @@ endif()
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CEF_ROOT}/cmake")
 find_package(CEF REQUIRED)
 
+# CEF's flags enable warnings-as-errors (-Werror on Linux, /WX on Windows).
+# Do not let compiler warnings break the application or wrapper build.
+if(WIN32)
+  list(REMOVE_ITEM CEF_COMPILER_FLAGS /WX)
+elseif(UNIX AND NOT APPLE)
+  list(REMOVE_ITEM CEF_COMPILER_FLAGS -Werror)
+endif()
+
 # Override CEF compiler flags for clang-cl compatibility (remove /MP and other MSVC-only flags)
 if(KESTREL_USE_CLANG_CL)
   set(CEF_COMPILER_FLAGS

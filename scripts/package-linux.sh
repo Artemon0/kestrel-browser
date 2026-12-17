@@ -81,7 +81,7 @@ Version: ${VERSION}
 Section: web
 Priority: optional
 Architecture: ${DEB_ARCH}
-Depends: libgtk-3-0, libgdk-pixbuf-2.0-0, libx11-6
+Depends: libgtk-3-0t64 | libgtk-3-0, libgdk-pixbuf-2.0-0t64 | libgdk-pixbuf-2.0-0, libx11-6
 Installed-Size: ${INSTALLED_KB}
 Maintainer: Kestrel Browser <kestrel@users.noreply.github.com>
 Description: Fast lightweight Chromium-based web browser with built-in ad blocking
