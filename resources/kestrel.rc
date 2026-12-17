@@ -1,0 +1,4 @@
+// Kestrel Browser - application resources
+#define IDI_MAIN 1
+
+IDI_MAIN ICON "kestrel.ico"

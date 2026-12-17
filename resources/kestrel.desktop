@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kestrel Browser
+Comment=Fast ad-blocking browser based on Chromium (CEF)
+Exec=kestrel %U
+Icon=kestrel
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=kestrel

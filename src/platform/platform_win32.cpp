@@ -1,0 +1,183 @@
+#include "platform/platform.h"
+
+#include <psapi.h>
+#include <shlobj.h>
+#include <tlhelp32.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <unordered_set>
+#include <vector>
+
+namespace kestrel::platform {
+namespace {
+
+std::wstring GetEnvWide(const wchar_t* name) {
+  const DWORD needed = GetEnvironmentVariableW(name, nullptr, 0);
+  if (needed == 0) return {};
+  std::wstring value(needed, L'\0');
+  const DWORD written = GetEnvironmentVariableW(name, value.data(), needed);
+  value.resize(written);
+  return value;
+}
+
+std::filesystem::path GetExecutableDir() {
+  std::wstring buffer(MAX_PATH, L'\0');
+  for (;;) {
+    const DWORD len =
+        GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (len == 0) return std::filesystem::current_path();
+    if (len < buffer.size()) {
+      buffer.resize(len);
+      break;
+    }
+    buffer.resize(buffer.size() * 2);
+  }
+  return std::filesystem::path(buffer).parent_path();
+}
+
+std::filesystem::path GetLocalAppDataDir() {
+  const std::wstring env = GetEnvWide(L"LOCALAPPDATA");
+  if (!env.empty()) return std::filesystem::path(env);
+
+  PWSTR known = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known)) &&
+      known != nullptr) {
+    std::filesystem::path result(known);
+    CoTaskMemFree(known);
+    return result;
+  }
+  return std::filesystem::current_path();
+}
+
+}  // namespace
+
+std::string UserDataDir() {
+  const std::filesystem::path dir =
+      GetLocalAppDataDir() / L"KestrelBrowser" / L"UserData";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  return Narrow(dir.wstring());
+}
+
+std::string HistoryFilePath() {
+  const std::filesystem::path dir = GetLocalAppDataDir() / L"KestrelBrowser";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  return Narrow((dir / L"history.tsv").wstring());
+}
+
+std::string FilterListsDir() {
+  const std::filesystem::path exe_dir = GetExecutableDir();
+  const std::filesystem::path cwd = std::filesystem::current_path();
+  const std::vector<std::filesystem::path> candidates = {
+      exe_dir / L"resources" / L"ublock_filters",
+      exe_dir.parent_path() / L"resources" / L"ublock_filters",
+      exe_dir.parent_path().parent_path() / L"resources" / L"ublock_filters",
+      cwd / L"resources" / L"ublock_filters",
+  };
+  for (const auto& candidate : candidates) {
+    std::error_code ec;
+    if (std::filesystem::exists(candidate, ec) &&
+        std::filesystem::is_directory(candidate, ec)) {
+      return Narrow(candidate.wstring());
+    }
+  }
+  return {};
+}
+
+void ConfigureProcess() {
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  // Give the process its own taskbar identity so the window shows the
+  // Kestrel icon instead of being grouped under another application.
+  SetCurrentProcessExplicitAppUserModelID(L"Kestrel.Browser");
+}
+
+uint64_t NowMs() {
+  return static_cast<uint64_t>(GetTickCount64());
+}
+
+std::string ProcessTreeMemoryLabel() {
+  const DWORD root_pid = GetCurrentProcessId();
+  std::unordered_set<DWORD> tree_pids{root_pid};
+
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  std::vector<PROCESSENTRY32W> procs;
+  if (snap != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+      do {
+        procs.push_back(pe);
+      } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+  }
+
+  bool added = true;
+  while (added) {
+    added = false;
+    for (const auto& pe : procs) {
+      if (tree_pids.count(pe.th32ParentProcessID) &&
+          !tree_pids.count(pe.th32ProcessID)) {
+        tree_pids.insert(pe.th32ProcessID);
+        added = true;
+      }
+    }
+  }
+
+  SIZE_T total_bytes = 0;
+  for (DWORD pid : tree_pids) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
+                           FALSE, pid);
+    if (h) {
+      PROCESS_MEMORY_COUNTERS pmc{};
+      if (GetProcessMemoryInfo(h, &pmc, sizeof(pmc))) {
+        total_bytes += pmc.WorkingSetSize;
+      }
+      CloseHandle(h);
+    }
+  }
+
+  const double mb = static_cast<double>(total_bytes) / (1024.0 * 1024.0);
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%.1f MB - %zu proc", mb, tree_pids.size());
+  return buf;
+}
+
+void ShowChildWindow(NativeHandle child, bool show) {
+  if (!child) return;
+  ShowWindow(child, show ? SW_SHOWNA : SW_HIDE);
+}
+
+void MoveChildWindow(NativeHandle child, int x, int y, int width, int height) {
+  if (!child) return;
+  SetWindowPos(child, nullptr, x, y, std::max(1, width), std::max(1, height),
+               SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+std::wstring Widen(const std::string& utf8) {
+  if (utf8.empty()) return {};
+  const int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                         static_cast<int>(utf8.size()), nullptr, 0);
+  if (needed <= 0) return {};
+  std::wstring out(static_cast<size_t>(needed), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                      out.data(), needed);
+  return out;
+}
+
+std::string Narrow(const std::wstring& wide) {
+  if (wide.empty()) return {};
+  const int needed = WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                         static_cast<int>(wide.size()), nullptr, 0,
+                                         nullptr, nullptr);
+  if (needed <= 0) return {};
+  std::string out(static_cast<size_t>(needed), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                      out.data(), needed, nullptr, nullptr);
+  return out;
+}
+
+}  // namespace kestrel::platform

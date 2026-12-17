@@ -1,0 +1,68 @@
+#!/usr/bin/env pwsh
+# Stages a clean, distributable Kestrel Browser directory for Windows.
+# Output: dist/kestrel/ containing kestrel.exe, the CEF runtime, locales and resources.
+
+$ErrorActionPreference = "Stop"
+
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$repoRoot = Resolve-Path (Join-Path $scriptDir "..")
+$buildDir = Join-Path $repoRoot "build"
+$distDir = Join-Path $repoRoot "dist"
+$stageDir = Join-Path $distDir "kestrel"
+
+if (-not (Test-Path (Join-Path $buildDir "kestrel.exe"))) {
+    Write-Error "build\kestrel.exe not found. Run scripts\build.ps1 first."
+}
+
+if (Test-Path $stageDir) {
+    Remove-Item -Recurse -Force $stageDir
+}
+New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+# Copy only runtime files from the build output (skip build system artifacts).
+$excludedExtensions = @(
+    ".obj", ".lib", ".exp", ".pdb", ".ilk", ".ninja", ".log", ".deps",
+    ".cmake", ".txt", ".tlog", ".lastbuildstate", ".recipe", ".cache"
+)
+$excludedNames = @("kestrel.lib", "kestrel.exp", "kestrel.pdb", "kestrel.ilk", "kestrel.map")
+
+Get-ChildItem -Path $buildDir -File | ForEach-Object {
+    if ($excludedNames -contains $_.Name) { return }
+    if ($excludedExtensions -contains $_.Extension.ToLowerInvariant()) { return }
+    if ($_.Name -like "CMake*") { return }
+    if ($_.Name -like ".ninja*") { return }
+    if ($_.Name -eq "build.ninja" -or $_.Name -eq "cmake_install.cmake") { return }
+    if ($_.Name -like "*_deps") { return }
+    Copy-Item $_.FullName -Destination $stageDir -Force
+}
+
+# CEF locales directory.
+$localesSrc = Join-Path $buildDir "locales"
+if (Test-Path $localesSrc) {
+    Copy-Item -Recurse -Force $localesSrc (Join-Path $stageDir "locales")
+} else {
+    Write-Warning "locales directory not found in build output."
+}
+
+# Resources: bundled uBlock filter lists and application icon.
+$resourcesDest = Join-Path $stageDir "resources"
+New-Item -ItemType Directory -Force -Path $resourcesDest | Out-Null
+$filtersSrc = Join-Path $repoRoot "resources\ublock_filters"
+if (Test-Path $filtersSrc) {
+    Copy-Item -Recurse -Force $filtersSrc (Join-Path $resourcesDest "ublock_filters")
+}
+$pngSrc = Join-Path $repoRoot "resources\kestrel.png"
+if (Test-Path $pngSrc) {
+    Copy-Item -Force $pngSrc $resourcesDest
+}
+
+# Sanity check: required runtime files must be present.
+$required = @("kestrel.exe", "libcef.dll", "icudtl.dat", "resources.pak")
+foreach ($file in $required) {
+    if (-not (Test-Path (Join-Path $stageDir $file))) {
+        Write-Warning "Expected runtime file missing from staging: $file"
+    }
+}
+
+$fileCount = (Get-ChildItem -Recurse -File $stageDir).Count
+Write-Host "Staged $fileCount files into $stageDir" -ForegroundColor Green

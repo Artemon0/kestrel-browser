@@ -8,31 +8,87 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-project(kestrel_browser LANGUAGES CXX)
+project(kestrel_browser VERSION 1.0.0 LANGUAGES CXX)
+
+if(WIN32)
+  set(KESTREL_PLATFORM "windows")
+elseif(UNIX AND NOT APPLE)
+  set(KESTREL_PLATFORM "linux")
+else()
+  message(FATAL_ERROR "Kestrel Browser supports Windows and Linux only.")
+endif()
+
+# Detect clang-cl and set appropriate flags
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+  message(STATUS "Using clang-cl compiler")
+  set(KESTREL_USE_CLANG_CL 1)
+endif()
 
 set(CEF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cef" CACHE PATH "Path to CEF binary distribution")
 if(NOT EXISTS "${CEF_ROOT}/cmake/FindCEF.cmake")
-  message(FATAL_ERROR "CEF SDK not found at ${CEF_ROOT}. Run scripts/setup-cef.ps1 first.")
+  message(FATAL_ERROR "CEF SDK not found at ${CEF_ROOT}. Run scripts/setup-cef.ps1 (Windows) or scripts/setup-cef.sh (Linux) first.")
 endif()
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CEF_ROOT}/cmake")
 find_package(CEF REQUIRED)
 
+# Override CEF compiler flags for clang-cl compatibility (remove /MP and other MSVC-only flags)
+if(KESTREL_USE_CLANG_CL)
+  set(CEF_COMPILER_FLAGS
+    /utf-8
+    /W3
+    /wd4100
+    /wd4127
+    /wd4244
+    /wd4324
+    /wd4481
+    /wd4512
+    /wd4701
+    /wd4702
+    /wd4996
+    /Zi
+    )
+  set(CEF_CXX_COMPILER_FLAGS /std:c++20)
+  set(CEF_COMPILER_FLAGS_DEBUG
+    /MTd
+    /Od
+    /RTC1
+    )
+  set(CEF_COMPILER_FLAGS_RELEASE
+    /MT
+    /O2
+    /Ob2
+    )
+  set(CEF_LINKER_FLAGS
+    /MANIFEST:NO
+    /LARGEADDRESSAWARE
+    /STACK:0x800000
+    )
+  set(CEF_LINKER_FLAGS_DEBUG /DEBUG)
+endif()
+
 # Build libcef_dll_wrapper static library
 add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} libcef_dll_wrapper)
 
-set(KESTREL_SOURCES
+set(KESTREL_COMMON_SOURCES
   src/main.cpp
   src/kestrel_app.h
   src/kestrel_app.cpp
+  src/browser_window.h
+  src/browser_window.cpp
   src/fast_asset_cache.h
   src/fast_asset_cache.cpp
+  src/history_store.h
+  src/history_store.cpp
   src/html_sanitizer_filter.h
   src/html_sanitizer_filter.cpp
   src/kestrel_request_handler.h
   src/kestrel_request_handler.cpp
   src/kestrel_client.h
   src/kestrel_client.cpp
+  src/tab_engine.h
+  src/tab_engine.cpp
+  src/tab_observer.h
   src/ublock/uri_utils.h
   src/ublock/uri_utils.cpp
   src/ublock/static_ext_filtering_db.h
@@ -47,33 +103,93 @@ set(KESTREL_SOURCES
   src/ublock/html_filtering.cpp
   src/ublock/ublock_engine.h
   src/ublock/ublock_engine.cpp
+  src/platform/platform.h
 )
 
-add_executable(kestrel WIN32 ${KESTREL_SOURCES})
+if(WIN32)
+  list(APPEND KESTREL_COMMON_SOURCES
+    resources/kestrel.rc
+    src/platform/platform_win32.cpp
+    src/browser_window_win32.cpp
+    src/omnibox_popup.h
+    src/omnibox_popup_win32.cpp
+  )
+  add_executable(kestrel WIN32 ${KESTREL_COMMON_SOURCES})
+else()
+  list(APPEND KESTREL_COMMON_SOURCES
+    src/platform/platform_gtk.cpp
+    src/browser_window_gtk.cpp
+  )
+  add_executable(kestrel ${KESTREL_COMMON_SOURCES})
+endif()
+
 SET_EXECUTABLE_TARGET_PROPERTIES(kestrel)
+
+target_compile_definitions(kestrel PRIVATE KESTREL_VERSION="${PROJECT_VERSION}")
 
 target_include_directories(kestrel PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CEF_ROOT}"
 )
 
-target_link_libraries(kestrel PRIVATE
-  debug "${CEF_LIB_DEBUG}"
-  optimized "${CEF_LIB_RELEASE}"
-  libcef_dll_wrapper
-  ${CEF_STANDARD_LIBS}
-  psapi.lib
-  dwmapi.lib
-  uxtheme.lib
-  comctl32.lib
-)
+if(WIN32)
+  target_link_libraries(kestrel PRIVATE
+    debug "${CEF_LIB_DEBUG}"
+    optimized "${CEF_LIB_RELEASE}"
+    libcef_dll_wrapper
+    ${CEF_STANDARD_LIBS}
+    psapi.lib
+    dwmapi.lib
+    uxtheme.lib
+    comctl32.lib
+  )
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
+  find_package(Threads REQUIRED)
+
+  target_link_libraries(kestrel PRIVATE
+    debug "${CEF_LIB_DEBUG}"
+    optimized "${CEF_LIB_RELEASE}"
+    libcef_dll_wrapper
+    ${CEF_STANDARD_LIBS}
+    PkgConfig::GTK3
+    X11
+    dl
+    Threads::Threads
+  )
+
+  # Make libcef.so resolvable from the directory containing the executable.
+  set_target_properties(kestrel PROPERTIES
+    BUILD_RPATH "$ORIGIN"
+    INSTALL_RPATH "$ORIGIN"
+  )
+endif()
 
 if(USE_SANDBOX)
   target_link_libraries(kestrel PRIVATE cef_sandbox_lib)
 endif()
 
-# Copy CEF binaries & resources next to kestrel.exe
+# Copy CEF binaries & resources next to the executable.
 COPY_FILES(kestrel "${CEF_BINARY_FILES}" "${CEF_BINARY_DIR}" "$<TARGET_FILE_DIR:kestrel>")
 COPY_FILES(kestrel "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "$<TARGET_FILE_DIR:kestrel>")
+
+# Copy bundled filter lists and app icon next to the executable.
+COPY_FILES(kestrel "ublock_filters" "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+           "$<TARGET_FILE_DIR:kestrel>/resources")
+COPY_FILES(kestrel "kestrel.png" "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+           "$<TARGET_FILE_DIR:kestrel>/resources")
+
+# Install rules (used for Linux packaging).
+if(UNIX)
+  include(GNUInstallDirs)
+  install(TARGETS kestrel RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+  install(FILES resources/kestrel.desktop
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+  install(FILES resources/kestrel.png
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")
+  install(DIRECTORY resources/ublock_filters
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/kestrel/resources")
+endif()
 
 PRINT_CEF_CONFIG()

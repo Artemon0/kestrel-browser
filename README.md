@@ -1,27 +1,107 @@
 # Kestrel Browser (C++20 / Chromium)
 
-Браузер на базе **Chromium (CEF — Chromium Embedded Framework)**, полностью написанный на **C++20 + Win32 API** без Electron, Node.js, JavaScript и без тяжёлой оболочки Chrome (`CEF_RUNTIME_STYLE_ALLOY`).
+A lightweight browser built on **Chromium (CEF — Chromium Embedded Framework)**, written entirely in **C++20** with native platform shells for **Windows (Win32)** and **Linux (GTK3 + X11)** — no Electron, Node.js, JavaScript, or heavy Chrome UI.
 
-## Что оптимизировано
+## Highlights
 
-1. **Лёгкий Alloy WebView вместо полной оболочки Chrome ([kestrel_app.cpp](file:///C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/src/kestrel_app.cpp), [tab_engine.cpp](file:///C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/src/tab_engine.cpp))**:
-   - Использует `CEF_RUNTIME_STYLE_ALLOY` и дочерние `CefBrowser` окна без сервисов Chrome (Sync, Extensions, Translate, PDF, Spellcheck, BackForwardCache).
-   - `--renderer-process-limit=1` + `--process-per-site` объединяют рендеринг, а неактивные вкладки скрываются с `WasHidden(true)` (освобождение GPU tile-памяти) и гибернируются через 60 сек.
-2. **Быстрый C++ Win32 UI в стиле Chromium ([browser_window.cpp](file:///C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/src/browser_window.cpp))**:
-   - Округлые вкладки (`#202124` / `#35363a`), pill-омнибокс, кнопки навигации, `Shield: ON/OFF` и живой счётчик RAM/процессов с двойной буферизацией GDI.
-3. **Потоковый перехват и очистка HTML в C++ ([html_sanitizer_filter.cpp](file:///C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/src/html_sanitizer_filter.cpp))**:
-   - `HtmlSanitizerFilter` (`CefResponseFilter`) вырезает рекламные/инлайн-трекерные `<script>`, пиксели `1x1`, `prefetch`/`prerender`, cookie-баннеры и внедряет `content-visibility: auto`, `loading="lazy"`, `decoding="async"` до парсинга DOM в Blink.
-4. **O(labels) AdBlock + In-Memory LRU-кэш ([adblock_engine.cpp](file:///C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/src/adblock_engine.cpp), [fast_asset_cache.cpp](file:///C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/src/fast_asset_cache.cpp), [kestrel_request_handler.cpp](file:///C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/src/kestrel_request_handler.cpp))**:
-   - Отмена рекламных/трекерных запросов до соединения (`RV_CANCEL`) и отдача кэшированных ассетов из RAM.
+1. **Lightweight Alloy WebView instead of the full Chrome shell** ([kestrel_app.cpp](src/kestrel_app.cpp), [tab_engine.cpp](src/tab_engine.cpp)):
+   - Uses `CEF_RUNTIME_STYLE_ALLOY` and embedded child `CefBrowser` views without Chrome services (Sync, Extensions, Translate, PDF, Spellcheck, BackForwardCache).
+   - `--renderer-process-limit=1` + `--process-per-site` consolidate rendering; inactive tabs are hidden with `WasHidden(true)` (releasing GPU tile memory) and hibernated after 60 seconds.
+2. **Fast native UI in Chromium style** ([browser_window.cpp](src/browser_window.cpp), [browser_window_win32.cpp](src/browser_window_win32.cpp), [browser_window_gtk.cpp](src/browser_window_gtk.cpp)):
+   - Rounded tabs (`#202124` / `#35363a`), pill omnibox with suggestions, navigation buttons, `Shield: ON/OFF`, and a live RAM/process counter.
+3. **Streaming HTML interception and cleaning in C++** ([html_sanitizer_filter.cpp](src/html_sanitizer_filter.cpp)):
+   - `HtmlSanitizerFilter` (`CefResponseFilter`) strips ad/inline-tracker `<script>` tags, `1x1` pixels, `prefetch`/`prerender`, cookie banners, and injects `content-visibility: auto`, `loading="lazy"`, `decoding="async"` before Blink parses the DOM.
+4. **uBlock Origin-style filtering + in-memory LRU cache** ([ublock_engine.cpp](src/ublock/ublock_engine.cpp), [fast_asset_cache.cpp](src/fast_asset_cache.cpp), [kestrel_request_handler.cpp](src/kestrel_request_handler.cpp)):
+   - Cancels ad/tracker requests before connection (`RV_CANCEL`) and serves cached assets from RAM.
+5. **Tabbed single-window experience**:
+   - Every link, popup, `target="_blank"`, `window.open`, middle-click or Ctrl+click opens in a new tab, never a separate browser window.
+   - The application registers an explicit AppUserModelID and embeds its own icon (`resources/kestrel.ico`), so the Windows taskbar shows the Kestrel icon instead of the Chromium one.
 
-## Сборка и запуск (Windows x64)
+## Requirements
+
+- **Common:** CMake 3.21+, a C++20 compiler, Ninja (recommended), Git.
+- **Windows x64:** Visual Studio 2022 (or Build Tools) with the Desktop C++ workload, or LLVM/clang-cl; PowerShell 7+ optional.
+- **Linux x64:** `gcc`/`clang`, `pkg-config`, GTK3 development headers (`libgtk-3-dev`), X11 development headers (`libx11-dev`), `dpkg-deb` (optional, for `.deb` packaging).
+- CEF binary distribution (downloaded automatically by the setup scripts below).
+
+## Build and run — Windows x64
 
 ```powershell
+# 1. Download the latest stable CEF Windows x64 minimal SDK into third_party/cef
 powershell -ExecutionPolicy Bypass -File scripts/setup-cef.ps1
-```
-Из Developer Command Prompt (x64):
-```bat
+
+# 2. Configure and build (from an x64 Developer Command Prompt or via scripts/build.ps1)
+.\scripts\build.ps1
+# or manually:
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF
 cmake --build build --target kestrel
-build\kestrel.exe
+
+# 3. Run
+.\build\kestrel.exe
 ```
+
+### Windows installer
+
+```powershell
+# Stage a clean dist\kestrel\ directory
+.\scripts\package-windows.ps1
+
+# Build dist\kestrel-setup.exe with Inno Setup 6 (installed via winget install JRSoftware.InnoSetup)
+.\installer\build-installer.ps1
+```
+
+Icons (`resources/kestrel.ico`, `resources/kestrel.png`) are generated by `scripts/generate-icons.ps1` (requires Windows PowerShell with `System.Drawing`).
+
+## Build and run — Linux x64
+
+```bash
+# 1. Install build dependencies (Debian/Ubuntu)
+sudo apt-get update
+sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+  libgtk-3-dev libx11-dev libnss3 libatk1.0-0 libatk-bridge2.0-0 \
+  libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+  libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64
+# On Ubuntu 22.04 / Debian use libasound2 instead of libasound2t64
+# (the CEF runtime needs it at launch; it is not required to compile).
+
+# 2. Download the latest stable CEF Linux x64 minimal SDK into third_party/cef
+./scripts/setup-cef.sh
+
+# 3. Configure and build
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF
+cmake --build build --target kestrel
+
+# 4. Run
+./build/kestrel
+```
+
+### Linux packaging
+
+```bash
+./scripts/package-linux.sh
+# Produces dist/kestrel-1.0.0-linux-x64.tar.gz and (if dpkg-deb is installed)
+# dist/kestrel_1.0.0_amd64.deb
+```
+
+## Continuous integration and releases
+
+`.github/workflows/release.yml` builds, packages and publishes installers whenever a version tag (`v*`, for example `v1.0.0`) is pushed:
+
+- **Windows job:** installs CEF, configures and builds with CMake/Ninja, stages `dist/kestrel`, compiles `dist/kestrel-setup.exe` with Inno Setup, and uploads it as a release artifact.
+- **Linux job:** installs GTK3/X11 dependencies and CEF, builds, runs `scripts/package-linux.sh`, and uploads the `.tar.gz` and `.deb` artifacts.
+- **Release job:** creates a GitHub Release for the tag and attaches all built packages.
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+## Project layout
+
+- `src/` — shared C++20 browser code (tab engine, CEF client, request handler, HTML sanitizer, uBlock port, history/omnibox, fast asset cache).
+- `src/platform/` — platform abstraction (`platform_win32.cpp`, `platform_gtk.cpp`).
+- `src/browser_window.cpp` — shared shell logic; `browser_window_win32.cpp` and `browser_window_gtk.cpp` — native UIs.
+- `resources/` — icons, `.rc` resource script, Linux `.desktop` entry and bundled filter lists.
+- `scripts/` — CEF setup, build, packaging and icon generation scripts.
+- `installer/` — Inno Setup / NSIS installer definitions and the standalone Win32 installer source.
+- `.github/workflows/release.yml` — CI/CD build and release pipeline.

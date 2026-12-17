@@ -43,7 +43,6 @@ enum class FilterOption {
   kBadFilter,
   kAll,
   kFirstParty,
-  kThirdParty,
   kCsp,
   kCspReport,
   kCookie,

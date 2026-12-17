@@ -1,0 +1,93 @@
+; Kestrel Browser — Custom Installer (NSIS + MUI2 Modern UI)
+; Compile: makensis kestrel-installer.nsis
+; Expects the staged distribution in ..\dist\kestrel (scripts\package-windows.ps1).
+
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "WinMessages.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
+
+!define PRODUCT_NAME "Kestrel Browser"
+!define PRODUCT_PUBLISHER "Kestrel"
+!define PRODUCT_VERSION "1.0.0"
+!define PRODUCT_INSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\App Paths\kestrel.exe"
+!define PRODUCT_UNINST_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Kestrel Browser"
+!define PRODUCT_UNINST_ROOT_KEY "HKLM"
+
+!define MUI_ABORTWARNING
+
+Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+OutFile "..\dist\kestrel-setup-nsis.exe"
+InstallDir "$PROGRAMFILES64\Kestrel Browser"
+RequestExecutionLevel admin
+ShowInstDetails show
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "..\LICENSE"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_WELCOME
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_UNPAGE_FINISH
+
+!insertmacro MUI_LANGUAGE "English"
+
+Section "Browser components" SecMain
+  SetOutPath "$INSTDIR"
+  File /r "..\dist\kestrel\*.*"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  WriteRegStr HKLM "${PRODUCT_INSTALL_REG_KEY}" "" "$INSTDIR\kestrel.exe"
+  WriteRegStr HKLM "${PRODUCT_INSTALL_REG_KEY}" "Path" "$INSTDIR"
+
+  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}" "DisplayName" "$(^Name)"
+  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
+  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
+  WriteRegDWORD ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}" "NoModify" 1
+  WriteRegDWORD ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}" "NoRepair" 1
+  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}" "DisplayIcon" "$INSTDIR\kestrel.exe"
+SectionEnd
+
+Section "Desktop shortcut" SecDesktop
+  CreateShortcut "$DESKTOP\Kestrel Browser.lnk" "$INSTDIR\kestrel.exe"
+SectionEnd
+
+Section "Start Menu shortcut" SecStartMenu
+  CreateDirectory "$SMPROGRAMS\Kestrel Browser"
+  CreateShortcut "$SMPROGRAMS\Kestrel Browser\Kestrel Browser.lnk" "$INSTDIR\kestrel.exe"
+  CreateShortcut "$SMPROGRAMS\Kestrel Browser\Uninstall Kestrel Browser.lnk" "$INSTDIR\uninstall.exe"
+SectionEnd
+
+Function .onInit
+  ReadRegStr $R0 HKLM "${PRODUCT_INSTALL_REG_KEY}" ""
+  IfErrors 0 +2
+    StrCpy $INSTDIR "$PROGRAMFILES64\Kestrel Browser"
+  ${If} $R0 != ""
+    StrCpy $INSTDIR "$R0"
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  MessageBox MB_YESNO "Installation complete.\n\nLaunch Kestrel Browser now?" IDYES +2
+    Exec "$INSTDIR\kestrel.exe"
+FunctionEnd
+
+Section -Uninstall
+  RMDir /r "$INSTDIR"
+  Delete "$DESKTOP\Kestrel Browser.lnk"
+  RMDir /r "$SMPROGRAMS\Kestrel Browser"
+  DeleteRegKey HKLM "${PRODUCT_INSTALL_REG_KEY}"
+  DeleteRegKey ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_REG_KEY}"
+  SetAutoClose true
+SectionEnd
+
+Function un.onInit
+  MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "Uninstall Kestrel Browser?" IDYES +2
+    Abort
+FunctionEnd

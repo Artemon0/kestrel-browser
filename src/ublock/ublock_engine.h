@@ -40,11 +40,11 @@ class UBlockEngine {
 
   // Load filter list text (Adblock Plus / uBlock Origin syntax).
   void LoadFilterList(std::string_view list_text,
-                      std::string_view list_name = "user");
+                      std::string_view list_name = "user") const;
 
   // Load filter list from file.
   bool LoadFilterListFromFile(std::string_view file_path,
-                              std::string_view list_name = "file");
+                              std::string_view list_name = "file") const;
 
   // Load all built-in uBlock filter lists from resources directory.
   void LoadBuiltinFilterLists() const;
@@ -91,9 +91,9 @@ class UBlockEngine {
  private:
   UBlockEngine() = default;
 
-  DynamicNetFiltering net_filter_;
-  CosmeticFiltering cosmetic_filter_;
-  HtmlFiltering html_filter_;
+  mutable DynamicNetFiltering net_filter_;
+  mutable CosmeticFiltering cosmetic_filter_;
+  mutable HtmlFiltering html_filter_;
   mutable ShieldStats stats_;
   
   // Track which built-in lists have been loaded

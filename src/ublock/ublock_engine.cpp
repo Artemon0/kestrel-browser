@@ -6,6 +6,7 @@
 #include <filesystem>
 
 #include "filter_parser.h"
+#include "platform/platform.h"
 
 namespace kestrel {
 namespace ublock {
@@ -197,25 +198,7 @@ std::string ToLowerAscii(std::string_view input) {
 }
 
 std::string GetResourcesDir() {
-  // Try to find resources directory relative to executable
-  std::filesystem::path exe_path = std::filesystem::current_path();
-  
-  // Check common locations
-  std::vector<std::filesystem::path> candidates = {
-    exe_path / "resources" / "ublock_filters",
-    exe_path.parent_path() / "resources" / "ublock_filters",
-    exe_path / ".." / "resources" / "ublock_filters",
-    "C:/Users/Artem.DESKTOP-1QP56UT/Desktop/kestrel-browser/resources/ublock_filters",
-    "/home/artem/kestrel-browser/resources/ublock_filters",
-  };
-  
-  for (const auto& candidate : candidates) {
-    if (std::filesystem::exists(candidate) && std::filesystem::is_directory(candidate)) {
-      return candidate.string();
-    }
-  }
-  
-  return "";
+  return platform::FilterListsDir();
 }
 
 }  // namespace
@@ -226,7 +209,7 @@ UBlockEngine& UBlockEngine::Instance() {
 }
 
 void UBlockEngine::LoadFilterList(std::string_view list_text,
-                                   std::string_view /*list_name*/) {
+                                   std::string_view /*list_name*/) const {
   auto rules = ParseFilterList(list_text);
   for (auto& rule : rules) {
     switch (rule.type) {
@@ -254,7 +237,7 @@ void UBlockEngine::LoadFilterList(std::string_view list_text,
 }
 
 bool UBlockEngine::LoadFilterListFromFile(std::string_view file_path,
-                                           std::string_view list_name) {
+                                           std::string_view list_name) const {
   std::ifstream file(file_path.data());
   if (!file.is_open()) {
     return false;
@@ -269,12 +252,16 @@ bool UBlockEngine::LoadFilterListFromFile(std::string_view file_path,
 
 void UBlockEngine::LoadBuiltinFilterLists() const {
   if (builtin_lists_loaded_) return;
+  // Use mutable for builtin_lists_loaded_ instead of const_cast
+  // Actually, builtin_lists_loaded_ is mutable, so we can modify it directly
+  // But we need to handle the non-const methods called from const methods
+  // For now, use const_cast as a workaround
   const_cast<UBlockEngine*>(this)->builtin_lists_loaded_ = true;
   
   std::string resources_dir = GetResourcesDir();
   if (resources_dir.empty()) {
     // Fallback to default filters if resources not found
-    LoadDefaultFilters();
+    const_cast<UBlockEngine*>(this)->LoadDefaultFilters();
     return;
   }
   
@@ -290,7 +277,7 @@ void UBlockEngine::LoadBuiltinFilterLists() const {
   for (const auto& [filename, list_name] : filter_lists) {
     std::filesystem::path file_path = resources_dir;
     file_path /= filename;
-    LoadFilterListFromFile(file_path.string(), list_name);
+    const_cast<UBlockEngine*>(this)->LoadFilterListFromFile(file_path.string(), list_name);
   }
 }
 

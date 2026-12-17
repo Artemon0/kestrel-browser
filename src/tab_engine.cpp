@@ -1,21 +1,22 @@
 #include "tab_engine.h"
 
 #include <algorithm>
+
 #include "include/cef_app.h"
 #include "include/wrapper/cef_helpers.h"
 
 namespace kestrel {
 
-TabEngine::TabEngine(HWND host_hwnd,
-                     int top_chrome_height,
+TabEngine::TabEngine(ContentAreaProvider content_area,
                      ublock::ShieldStats* stats,
                      FastAssetCache* cache,
-                     StateCallback on_state_changed)
-    : host_hwnd_(host_hwnd),
-      top_chrome_height_(top_chrome_height),
+                     StateCallback on_state_changed,
+                     CloseRequestCallback on_close_requested)
+    : content_area_(std::move(content_area)),
       stats_(stats),
       cache_(cache),
-      on_state_changed_(std::move(on_state_changed)) {}
+      on_state_changed_(std::move(on_state_changed)),
+      on_close_requested_(std::move(on_close_requested)) {}
 
 TabInfo* TabEngine::FindTab(int tab_id) {
   for (auto& tab : tabs_) {
@@ -35,34 +36,28 @@ const TabInfo* TabEngine::ActiveTab() const {
   return FindTab(active_tab_id_);
 }
 
-RECT TabEngine::GetContentRect() const {
-  RECT rc{};
-  GetClientRect(host_hwnd_, &rc);
-  rc.top = std::min<LONG>(rc.bottom, top_chrome_height_);
-  return rc;
-}
-
-std::wstring TabEngine::NormalizeInputToUrl(const std::wstring& input) {
-  if (input.empty()) return L"https://example.com";
-  if (input.find(L"://") != std::wstring::npos || input.starts_with(L"about:")) {
+std::string TabEngine::NormalizeInputToUrl(const std::string& input) {
+  if (input.empty()) return kHomeUrl;
+  if (input.find("://") != std::string::npos || input.starts_with("about:")) {
     return input;
   }
-  if (input.find(L'.') != std::wstring::npos && input.find(L' ') == std::wstring::npos) {
-    return L"https://" + input;
+  if (input.find('.') != std::string::npos &&
+      input.find(' ') == std::string::npos) {
+    return "https://" + input;
   }
-  std::wstring encoded;
-  for (wchar_t ch : input) {
-    encoded.push_back(ch == L' ' ? L'+' : ch);
+  std::string encoded;
+  for (char ch : input) {
+    encoded.push_back(ch == ' ' ? '+' : ch);
   }
-  return L"https://duckduckgo.com/?q=" + encoded;
+  return "https://duckduckgo.com/?q=" + encoded;
 }
 
-int TabEngine::CreateTab(const std::wstring& url) {
+int TabEngine::CreateTab(const std::string& url) {
   TabInfo tab;
   tab.id = next_tab_id_++;
   tab.url = NormalizeInputToUrl(url);
-  tab.title = L"Loading...";
-  tab.last_active_ms = GetTickCount64();
+  tab.title = "Loading...";
+  tab.last_active_ms = platform::NowMs();
   tabs_.push_back(tab);
 
   ActivateTab(tab.id);
@@ -72,11 +67,13 @@ int TabEngine::CreateTab(const std::wstring& url) {
 void TabEngine::MountBrowser(TabInfo& tab) {
   if (tab.browser) return;
 
+  const platform::ContentArea area = content_area_();
+  if (!area.parent) return;
+
   CefWindowInfo window_info;
-  RECT rc = GetContentRect();
-  CefRect cef_rect(rc.left, rc.top, std::max<LONG>(1, rc.right - rc.left),
-                   std::max<LONG>(1, rc.bottom - rc.top));
-  window_info.SetAsChild(host_hwnd_, cef_rect);
+  const CefRect cef_rect(area.x, area.y, std::max(1, area.width),
+                         std::max(1, area.height));
+  window_info.SetAsChild(static_cast<CefWindowHandle>(area.parent), cef_rect);
   window_info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
 
   CefBrowserSettings settings;
@@ -84,7 +81,8 @@ void TabEngine::MountBrowser(TabInfo& tab) {
 
   CefRefPtr<KestrelClient> client(new KestrelClient(tab.id, this, stats_, cache_));
   tab.suspended = false;
-  CefBrowserHost::CreateBrowser(window_info, client, tab.url, settings, nullptr, nullptr);
+  CefBrowserHost::CreateBrowser(window_info, client, tab.url, settings, nullptr,
+                                nullptr);
 }
 
 void TabEngine::ActivateTab(int tab_id) {
@@ -93,24 +91,26 @@ void TabEngine::ActivateTab(int tab_id) {
 
   for (auto& tab : tabs_) {
     if (tab.id != tab_id && tab.browser) {
-      HWND child = tab.browser->GetHost()->GetWindowHandle();
-      if (child) ShowWindow(child, SW_HIDE);
+      platform::ShowChildWindow(
+          static_cast<platform::NativeHandle>(
+              tab.browser->GetHost()->GetWindowHandle()),
+          false);
       tab.browser->GetHost()->WasHidden(true);
     }
   }
 
   active_tab_id_ = tab_id;
-  target->last_active_ms = GetTickCount64();
+  target->last_active_ms = platform::NowMs();
 
   if (!target->browser) {
     MountBrowser(*target);
   } else {
     target->browser->GetHost()->WasHidden(false);
-    HWND child = target->browser->GetHost()->GetWindowHandle();
-    if (child) {
-      ShowWindow(child, SW_SHOW);
-      LayoutActiveTab();
-    }
+    const platform::NativeHandle child =
+        static_cast<platform::NativeHandle>(
+            target->browser->GetHost()->GetWindowHandle());
+    platform::ShowChildWindow(child, true);
+    LayoutActiveTab();
   }
 
   if (on_state_changed_) on_state_changed_();
@@ -131,7 +131,7 @@ void TabEngine::CloseTab(int tab_id) {
 
   if (tabs_.empty()) {
     active_tab_id_ = 0;
-    CreateTab(L"https://example.com");
+    CreateTab(kHomeUrl);
     return;
   }
 
@@ -156,7 +156,7 @@ void TabEngine::SuspendTab(int tab_id) {
 }
 
 void TabEngine::SuspendIdleTabs(uint64_t idle_ms) {
-  const uint64_t now = GetTickCount64();
+  const uint64_t now = platform::NowMs();
   std::vector<int> to_suspend;
   for (const auto& tab : tabs_) {
     if (tab.id != active_tab_id_ && !tab.suspended && tab.browser &&
@@ -169,7 +169,7 @@ void TabEngine::SuspendIdleTabs(uint64_t idle_ms) {
   }
 }
 
-void TabEngine::NavigateActive(const std::wstring& raw_input) {
+void TabEngine::NavigateActive(const std::string& raw_input) {
   TabInfo* tab = FindTab(active_tab_id_);
   if (!tab) return;
   tab->url = NormalizeInputToUrl(raw_input);
@@ -182,7 +182,8 @@ void TabEngine::NavigateActive(const std::wstring& raw_input) {
 }
 
 void TabEngine::GoBack() {
-  if (TabInfo* tab = FindTab(active_tab_id_); tab && tab->browser && tab->browser->CanGoBack()) {
+  if (TabInfo* tab = FindTab(active_tab_id_);
+      tab && tab->browser && tab->browser->CanGoBack()) {
     tab->browser->GoBack();
   }
 }
@@ -203,14 +204,14 @@ void TabEngine::Reload() {
 void TabEngine::LayoutActiveTab() {
   TabInfo* tab = FindTab(active_tab_id_);
   if (!tab || !tab->browser) return;
-  HWND child = tab->browser->GetHost()->GetWindowHandle();
+  const platform::NativeHandle child =
+      static_cast<platform::NativeHandle>(
+          tab->browser->GetHost()->GetWindowHandle());
   if (!child) return;
 
-  RECT rc = GetContentRect();
-  SetWindowPos(child, nullptr, rc.left, rc.top,
-               std::max<LONG>(1, rc.right - rc.left),
-               std::max<LONG>(1, rc.bottom - rc.top),
-               SWP_NOZORDER | SWP_NOACTIVATE);
+  const platform::ContentArea area = content_area_();
+  if (area.width <= 0 || area.height <= 0) return;
+  platform::MoveChildWindow(child, area.x, area.y, area.width, area.height);
 }
 
 bool TabEngine::CloseAllBrowsers(bool force_close) {
@@ -240,12 +241,14 @@ void TabEngine::OnBrowserCreated(int tab_id, CefRefPtr<CefBrowser> browser) {
   }
   tab->browser = browser;
 
+  const platform::NativeHandle child =
+      static_cast<platform::NativeHandle>(browser->GetHost()->GetWindowHandle());
   if (tab_id == active_tab_id_) {
     browser->GetHost()->WasHidden(false);
+    platform::ShowChildWindow(child, true);
     LayoutActiveTab();
   } else {
-    HWND child = browser->GetHost()->GetWindowHandle();
-    if (child) ShowWindow(child, SW_HIDE);
+    platform::ShowChildWindow(child, false);
     browser->GetHost()->WasHidden(true);
   }
   if (on_state_changed_) on_state_changed_();
@@ -255,19 +258,19 @@ void TabEngine::OnBrowserClosed(int tab_id) {
   if (TabInfo* tab = FindTab(tab_id)) {
     tab->browser = nullptr;
   }
-  if (is_closing_all_ && !HasOpenBrowsers()) {
-    PostMessage(host_hwnd_, WM_CLOSE, 0, 0);
+  if (is_closing_all_ && !HasOpenBrowsers() && on_close_requested_) {
+    on_close_requested_();
   }
 }
 
-void TabEngine::OnTitleChanged(int tab_id, const std::wstring& title) {
+void TabEngine::OnTitleChanged(int tab_id, const std::string& title) {
   if (TabInfo* tab = FindTab(tab_id)) {
     tab->title = title.empty() ? tab->url : title;
     if (on_state_changed_) on_state_changed_();
   }
 }
 
-void TabEngine::OnAddressChanged(int tab_id, const std::wstring& url) {
+void TabEngine::OnAddressChanged(int tab_id, const std::string& url) {
   if (TabInfo* tab = FindTab(tab_id)) {
     tab->url = url;
     if (on_state_changed_) on_state_changed_();
@@ -286,7 +289,7 @@ void TabEngine::OnLoadingStateChanged(int tab_id,
   }
 }
 
-void TabEngine::OnOpenNewTab(const std::wstring& url) {
+void TabEngine::OnOpenNewTab(const std::string& url) {
   if (CefCurrentlyOn(TID_UI)) {
     CreateTab(url);
   }

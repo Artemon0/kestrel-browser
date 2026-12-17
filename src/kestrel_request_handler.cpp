@@ -224,8 +224,12 @@ CefRefPtr<CefResponseFilter> KestrelResourceRequestHandler::GetResourceResponseF
 }
 
 KestrelRequestHandler::KestrelRequestHandler(ublock::ShieldStats* stats,
-                                             FastAssetCache* cache)
-    : resource_handler_(new KestrelResourceRequestHandler(stats, cache)) {}
+                                             FastAssetCache* cache,
+                                             TabObserver* observer,
+                                             int tab_id)
+    : resource_handler_(new KestrelResourceRequestHandler(stats, cache)),
+      observer_(observer),
+      tab_id_(tab_id) {}
 
 CefRefPtr<CefResourceRequestHandler> KestrelRequestHandler::GetResourceRequestHandler(
     CefRefPtr<CefBrowser> /*browser*/,
@@ -236,6 +240,27 @@ CefRefPtr<CefResourceRequestHandler> KestrelRequestHandler::GetResourceRequestHa
     const CefString& /*request_initiator*/,
     bool& /*disable_default_handling*/) {
   return resource_handler_;
+}
+
+bool KestrelRequestHandler::OnOpenURLFromTab(
+    CefRefPtr<CefBrowser> /*browser*/,
+    CefRefPtr<CefFrame> /*frame*/,
+    const CefString& target_url,
+    WindowOpenDisposition target_disposition,
+    bool /*user_gesture*/) {
+  const bool wants_new_tab =
+      target_disposition == CEF_WOD_NEW_FOREGROUND_TAB ||
+      target_disposition == CEF_WOD_NEW_BACKGROUND_TAB ||
+      target_disposition == CEF_WOD_NEW_POPUP ||
+      target_disposition == CEF_WOD_NEW_WINDOW ||
+      target_disposition == CEF_WOD_SINGLETON_TAB;
+  if (!wants_new_tab || observer_ == nullptr) {
+    return false;
+  }
+  std::string url = target_url.ToString();
+  if (url.empty()) url = "about:blank";
+  observer_->OnOpenNewTab(url);
+  return true;
 }
 
 }  // namespace kestrel

@@ -1,0 +1,65 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace kestrel::platform {
+
+// Native handle used to embed a CEF browser window.
+// Windows: HWND. Linux: X11 Window (XID).
+#ifdef _WIN32
+using NativeHandle = HWND;
+#else
+using NativeHandle = unsigned long;
+#endif
+
+// Describes where the active browser's content view should be placed.
+struct ContentArea {
+  NativeHandle parent = 0;
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+};
+
+// Directory where the browser stores user data (cache, history, ...).
+std::string UserDataDir();
+
+// Path of the persisted browsing history file.
+std::string HistoryFilePath();
+
+// Directory that contains the bundled filter lists.
+std::string FilterListsDir();
+
+// Performs early, platform-specific process configuration (DPI awareness,
+// AppUserModelID, ...). Call once at startup.
+void ConfigureProcess();
+
+// Milliseconds from a monotonic clock.
+uint64_t NowMs();
+
+// Human readable summary of the browser's process tree memory usage,
+// for example "123.4 MB - 7 proc".
+std::string ProcessTreeMemoryLabel();
+
+// Native child window helpers used to embed CEF browsers.
+void ShowChildWindow(NativeHandle child, bool show);
+void MoveChildWindow(NativeHandle child, int x, int y, int width, int height);
+
+#ifdef _WIN32
+// UTF-8 <-> UTF-16 conversion helpers (the Windows UI uses wide strings).
+std::wstring Widen(const std::string& utf8);
+std::string Narrow(const std::wstring& wide);
+#endif
+
+}  // namespace kestrel::platform

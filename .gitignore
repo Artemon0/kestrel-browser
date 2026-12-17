@@ -1,7 +1,10 @@
 build/
 out/
+dist/
+cmake-build-*/
 third_party/
 .vs/
+.idea/
 *.exe
 *.dll
 *.pdb

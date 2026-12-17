@@ -1,10 +1,11 @@
 #include "kestrel_app.h"
 
+#include <string>
+
 #include "include/cef_browser.h"
 #include "include/cef_request_context.h"
 #include "include/cef_values.h"
 #include "include/wrapper/cef_helpers.h"
-#include "kestrel_client.h"
 
 namespace kestrel {
 
@@ -23,17 +24,22 @@ void KestrelApp::OnBeforeCommandLineProcessing(
       "MediaRouter,OptimizationHints,BackForwardCache,"
       "InterestFeedContentSuggestions,AutofillServerCommunication");
 
+#ifdef _WIN32
+  const std::string platform_token = "Windows NT 10.0; Win64; x64";
+#else
+  const std::string platform_token = "X11; Linux x86_64";
+#endif
   command_line->AppendSwitchWithValue(
       "user-agent",
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-      "AppleWebKit/537.36 (KHTML, like Gecko) "
-      "Chrome/131.0.0.0 Safari/537.36");
+      "Mozilla/5.0 (" + platform_token +
+          ") AppleWebKit/537.36 (KHTML, like Gecko) "
+          "Kestrel/1.0.0 Safari/537.36");
 }
 
 void KestrelApp::OnContextInitialized() {
   CEF_REQUIRE_UI_THREAD();
 
-  // Enable Cloudflare 1.1.1.1 DNS-over-HTTPS by default
+  // Enable Cloudflare 1.1.1.1 DNS-over-HTTPS by default.
   if (auto ctx = CefRequestContext::GetGlobalContext()) {
     CefString err;
     auto mode_val = CefValue::Create();
@@ -45,14 +51,12 @@ void KestrelApp::OnContextInitialized() {
     ctx->SetPreference("dns_over_https.templates", tmpl_val, err);
   }
 
-  CefWindowInfo window_info;
-  window_info.runtime_style = CEF_RUNTIME_STYLE_CHROME;
-
-  CefBrowserSettings browser_settings;
-  CefRefPtr<KestrelClient> client(new KestrelClient(&stats_, &cache_));
-
-  CefBrowserHost::CreateBrowser(window_info, client, "https://example.com",
-                                browser_settings, nullptr, nullptr);
+  // Create the main tabbed browser window. It embeds CEF Alloy browsers as
+  // native child views, so no separate Chromium window is ever created.
+  window_ = std::make_unique<BrowserWindow>(&stats_, &cache_);
+  if (!window_->Create()) {
+    window_.reset();
+  }
 }
 
 }  // namespace kestrel

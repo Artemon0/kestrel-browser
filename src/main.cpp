@@ -1,36 +1,17 @@
-#include <windows.h>
-#include <shlobj.h>
-
 #include <filesystem>
 #include <string>
+
 #include "include/cef_app.h"
 #include "kestrel_app.h"
+#include "platform/platform.h"
 
-namespace {
-
-std::wstring GetDefaultCachePath() {
-  PWSTR local_app_data = nullptr;
-  std::wstring base;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app_data)) &&
-      local_app_data != nullptr) {
-    base = local_app_data;
-    CoTaskMemFree(local_app_data);
-  } else {
-    base = L".";
-  }
-  std::filesystem::path p = std::filesystem::path(base) / L"KestrelBrowser" / L"UserData";
-  std::error_code ec;
-  std::filesystem::create_directories(p, ec);
-  return p.wstring();
-}
-
-}  // namespace
+#ifdef _WIN32
 
 int APIENTRY wWinMain(HINSTANCE hInstance,
                       HINSTANCE /*hPrevInstance*/,
                       LPTSTR /*lpCmdLine*/,
                       int /*nCmdShow*/) {
-  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  kestrel::platform::ConfigureProcess();
 
   CefMainArgs main_args(hInstance);
   CefRefPtr<kestrel::KestrelApp> app(new kestrel::KestrelApp());
@@ -45,8 +26,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
   settings.multi_threaded_message_loop = false;
   settings.log_severity = LOGSEVERITY_WARNING;
 
-  const std::wstring cache_path = GetDefaultCachePath();
-  CefString(&settings.root_cache_path) = cache_path;
+  CefString(&settings.root_cache_path) = kestrel::platform::UserDataDir();
 
   if (!CefInitialize(main_args, settings, app, nullptr)) {
     return 1;
@@ -56,3 +36,41 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
   CefShutdown();
   return 0;
 }
+
+#else
+
+#include <gtk/gtk.h>
+
+int main(int argc, char** argv) {
+  kestrel::platform::ConfigureProcess();
+
+  CefMainArgs main_args(argc, argv);
+  CefRefPtr<kestrel::KestrelApp> app(new kestrel::KestrelApp());
+
+  // Child processes must exit before GTK is initialized.
+  const int exit_code = CefExecuteProcess(main_args, app, nullptr);
+  if (exit_code >= 0) {
+    return exit_code;
+  }
+
+  gtk_init(&argc, &argv);
+
+  CefSettings settings;
+  settings.no_sandbox = true;
+  settings.multi_threaded_message_loop = false;
+  // The GTK main loop drives CEF through CefDoMessageLoopWork().
+  settings.external_message_pump = true;
+  settings.log_severity = LOGSEVERITY_WARNING;
+
+  CefString(&settings.root_cache_path) = kestrel::platform::UserDataDir();
+
+  if (!CefInitialize(main_args, settings, app, nullptr)) {
+    return 1;
+  }
+
+  gtk_main();
+  CefShutdown();
+  return 0;
+}
+
+#endif
