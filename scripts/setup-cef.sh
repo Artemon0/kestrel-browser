@@ -44,7 +44,7 @@ echo "Downloading ${URL} ..."
 curl -fL -o "${ARCHIVE}" "${URL}"
 
 echo "Extracting ${ARCHIVE} ..."
-cmake -E tar xJf "${ARCHIVE}" --cd "${THIRD_PARTY}"
+tar -xJf "${ARCHIVE}" -C "${THIRD_PARTY}"
 rm -f "${ARCHIVE}"
 
 EXTRACTED="$(find "${THIRD_PARTY}" -maxdepth 1 -type d -name 'cef_binary_*' | head -n 1)"
