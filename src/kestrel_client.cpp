@@ -1,36 +1,132 @@
 #include "kestrel_client.h"
 
 #include <algorithm>
+#include <atomic>
+#include <deque>
+#include <utility>
 
 #include "include/cef_app.h"
+#include "include/cef_id_mappers.h"
+#include "include/cef_task.h"
 #include "include/wrapper/cef_helpers.h"
+#include "platform/platform.h"
 
 namespace kestrel {
+namespace {
 
-KestrelClient::KestrelClient(int tab_id,
-                             TabObserver* observer,
-                             ublock::ShieldStats* stats,
-                             FastAssetCache* cache)
-    : tab_id_(tab_id),
-      observer_(observer),
-      request_handler_(new KestrelRequestHandler(stats, cache, observer, tab_id)) {}
+struct PendingTab {
+  int id = 0;
+  std::string url;
+};
+
+std::deque<PendingTab> g_pending_tabs;
+int g_next_pending_id = 1;
+std::atomic<int> g_live_browsers{0};
+
+void LoadUrl(CefRefPtr<CefBrowser> browser, const std::string& url) {
+  if (browser && browser->GetMainFrame()) {
+    browser->GetMainFrame()->LoadURL(url);
+  }
+}
+
+// Fallback used when Chrome UI did not create the requested new tab: navigate
+// the opener tab so a link is never lost and never opens a new native window.
+class PendingTabFallbackTask : public CefTask {
+ public:
+  PendingTabFallbackTask(int id, CefRefPtr<CefBrowser> opener, std::string url)
+      : id_(id), opener_(std::move(opener)), url_(std::move(url)) {}
+
+  void Execute() override {
+    auto it = std::find_if(
+        g_pending_tabs.begin(), g_pending_tabs.end(),
+        [this](const PendingTab& p) { return p.id == id_; });
+    if (it != g_pending_tabs.end()) {
+      g_pending_tabs.erase(it);
+      LoadUrl(opener_, url_);
+    }
+  }
+
+ private:
+  int id_;
+  CefRefPtr<CefBrowser> opener_;
+  std::string url_;
+  IMPLEMENT_REFCOUNTING(PendingTabFallbackTask);
+};
+
+bool IsNewWindowCommand(int command_id) {
+  static const int kNewWindow = cef_id_for_command_id_name("IDC_NEW_WINDOW");
+  static const int kNewIncognito =
+      cef_id_for_command_id_name("IDC_NEW_INCOGNITO_WINDOW");
+  static const int kNewIsolated =
+      cef_id_for_command_id_name("IDC_NEW_ISOLATED_WINDOW");
+  static const int kMoveTabToNewWindow =
+      cef_id_for_command_id_name("IDC_MOVE_TAB_TO_NEW_WINDOW");
+  static const int kOpenInChrome =
+      cef_id_for_command_id_name("IDC_OPEN_IN_CHROME");
+  return command_id == kNewWindow || command_id == kNewIncognito ||
+         command_id == kNewIsolated || command_id == kMoveTabToNewWindow ||
+         command_id == kOpenInChrome;
+}
+
+}  // namespace
+
+void OpenUrlInNewTab(CefRefPtr<CefBrowser> browser, const std::string& url) {
+  if (url.empty()) return;
+  if (!browser || !browser->GetHost()) return;
+
+  CefRefPtr<CefBrowserHost> host = browser->GetHost();
+  const int new_tab_cmd = cef_id_for_command_id_name("IDC_NEW_TAB");
+  if (new_tab_cmd != 0 && host->CanExecuteChromeCommand(new_tab_cmd)) {
+    const int pending_id = g_next_pending_id++;
+    g_pending_tabs.push_back(PendingTab{pending_id, url});
+
+    host->ExecuteChromeCommand(new_tab_cmd, CEF_WOD_NEW_FOREGROUND_TAB);
+
+    // If Chrome UI did not create the new tab (for example because the
+    // command was rejected), fall back to navigating the current tab so the
+    // link is never lost and no new window is opened.
+    CefPostDelayedTask(
+        TID_UI,
+        new PendingTabFallbackTask(pending_id, browser, url),
+        1000);
+    return;
+  }
+
+  LoadUrl(browser, url);
+}
 
 KestrelClient::KestrelClient(ublock::ShieldStats* stats, FastAssetCache* cache)
-    : quit_on_close_(true),
-      request_handler_(new KestrelRequestHandler(stats, cache, nullptr, 0)) {}
+    : request_handler_(new KestrelRequestHandler(
+          stats, cache,
+          [](CefRefPtr<CefBrowser> browser, const std::string& url) {
+            OpenUrlInNewTab(browser, url);
+          })) {}
 
 void KestrelClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   CEF_REQUIRE_UI_THREAD();
   browsers_.push_back(browser);
-  if (observer_) {
-    observer_->OnBrowserCreated(tab_id_, browser);
+  const int live = ++g_live_browsers;
+
+  const platform::NativeHandle handle = static_cast<platform::NativeHandle>(
+      browser->GetHost()->GetWindowHandle());
+  if (handle) {
+    platform::ApplyWindowBranding(handle);
+    if (live == 1) {
+      platform::SetWindowTitle(handle, "Kestrel");
+    }
+  }
+
+  // A new tab was requested by OpenUrlInNewTab(): navigate it to the requested
+  // URL instead of leaving the default new tab page.
+  if (!g_pending_tabs.empty()) {
+    PendingTab pending = std::move(g_pending_tabs.front());
+    g_pending_tabs.pop_front();
+    LoadUrl(browser, pending.url);
   }
 }
 
 bool KestrelClient::DoClose(CefRefPtr<CefBrowser> /*browser*/) {
   CEF_REQUIRE_UI_THREAD();
-  // Let CEF perform the default close sequence. The owning tab engine decides
-  // whether the application should quit when the browser is gone.
   return false;
 }
 
@@ -42,10 +138,8 @@ void KestrelClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
       break;
     }
   }
-  if (observer_) {
-    observer_->OnBrowserClosed(tab_id_);
-  }
-  if (browsers_.empty() && quit_on_close_) {
+  if (--g_live_browsers <= 0) {
+    g_live_browsers = 0;
     CefQuitMessageLoop();
   }
 }
@@ -68,42 +162,43 @@ bool KestrelClient::OnBeforePopup(
 
   std::string url = target_url.ToString();
   if (url.empty()) url = "about:blank";
+  OpenUrlInNewTab(browser, url);
 
-  // Never create a separate native window. Open the target as a tab.
-  if (observer_) {
-    observer_->OnOpenNewTab(url);
-  } else if (browser && browser->GetMainFrame()) {
-    browser->GetMainFrame()->LoadURL(url);
-  }
-  return true;  // Cancel the default popup window.
+  // Always cancel the default popup window creation.
+  return true;
 }
 
-void KestrelClient::OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
+void KestrelClient::OnTitleChange(CefRefPtr<CefBrowser> browser,
                                   const CefString& title) {
   CEF_REQUIRE_UI_THREAD();
-  if (observer_) {
-    observer_->OnTitleChanged(tab_id_, title.ToString());
+  const std::string page_title = title.ToString();
+  const platform::NativeHandle handle = static_cast<platform::NativeHandle>(
+      browser->GetHost()->GetWindowHandle());
+  if (!handle) return;
+
+  if (page_title.empty()) {
+    platform::SetWindowTitle(handle, "Kestrel");
+    return;
+  }
+  if (page_title.ends_with(" - Kestrel")) {
+    platform::SetWindowTitle(handle, page_title);
+  } else {
+    platform::SetWindowTitle(handle, page_title + " - Kestrel");
   }
 }
 
-void KestrelClient::OnAddressChange(CefRefPtr<CefBrowser> /*browser*/,
-                                    CefRefPtr<CefFrame> frame,
-                                    const CefString& url) {
-  CEF_REQUIRE_UI_THREAD();
-  if (observer_ && frame && frame->IsMain()) {
-    observer_->OnAddressChanged(tab_id_, url.ToString());
-  }
+bool KestrelClient::OnChromeCommand(
+    CefRefPtr<CefBrowser> /*browser*/,
+    int command_id,
+    cef_window_open_disposition_t /*disposition*/) {
+  // Never allow Chrome UI commands that create additional native windows.
+  return IsNewWindowCommand(command_id);
 }
 
-void KestrelClient::OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
-                                         bool isLoading,
-                                         bool canGoBack,
-                                         bool canGoForward) {
-  CEF_REQUIRE_UI_THREAD();
-  if (observer_) {
-    observer_->OnLoadingStateChanged(tab_id_, isLoading, canGoBack,
-                                     canGoForward);
-  }
+bool KestrelClient::IsChromeAppMenuItemVisible(
+    CefRefPtr<CefBrowser> /*browser*/,
+    int command_id) {
+  return !IsNewWindowCommand(command_id);
 }
 
 }  // namespace kestrel

@@ -2,6 +2,10 @@
 
 #include <psapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
+#include <shellapi.h>
+#include <propkey.h>
+#include <propvarutil.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -155,6 +159,59 @@ void MoveChildWindow(NativeHandle child, int x, int y, int width, int height) {
   if (!child) return;
   SetWindowPos(child, nullptr, x, y, std::max(1, width), std::max(1, height),
                SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void ApplyWindowBranding(NativeHandle window) {
+  if (!window) return;
+  HWND root = GetAncestor(window, GA_ROOT);
+  if (!root) root = window;
+
+  HINSTANCE instance = GetModuleHandleW(nullptr);
+  const int big_cx = GetSystemMetrics(SM_CXICON);
+  const int big_cy = GetSystemMetrics(SM_CYICON);
+  const int small_cx = GetSystemMetrics(SM_CXSMICON);
+  const int small_cy = GetSystemMetrics(SM_CYSMICON);
+
+  HICON icon_big = static_cast<HICON>(LoadImageW(
+      instance, MAKEINTRESOURCEW(1), IMAGE_ICON, big_cx, big_cy, LR_DEFAULTCOLOR));
+  HICON icon_small = static_cast<HICON>(LoadImageW(
+      instance, MAKEINTRESOURCEW(1), IMAGE_ICON, small_cx, small_cy,
+      LR_DEFAULTCOLOR));
+
+  if (icon_big) {
+    SendMessageW(root, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_big));
+  }
+  if (icon_small) {
+    SendMessageW(root, WM_SETICON, ICON_SMALL,
+                 reinterpret_cast<LPARAM>(icon_small));
+  }
+
+  // Give the window its own taskbar identity; this overrides the AppUserModelID
+  // that Chromium sets on its Chrome-style windows.
+  IPropertyStore* store = nullptr;
+  if (SUCCEEDED(SHGetPropertyStoreForWindow(root, IID_PPV_ARGS(&store))) &&
+      store != nullptr) {
+    PROPVARIANT id;
+    PropVariantInit(&id);
+    if (SUCCEEDED(InitPropVariantFromString(L"Kestrel.Browser", &id))) {
+      store->SetValue(PKEY_AppUserModel_ID, id);
+      PropVariantClear(&id);
+    }
+    store->Commit();
+    store->Release();
+  }
+
+  SetWindowPos(root, nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                   SWP_FRAMECHANGED);
+}
+
+void SetWindowTitle(NativeHandle window, const std::string& title) {
+  if (!window) return;
+  HWND root = GetAncestor(window, GA_ROOT);
+  if (!root) root = window;
+  const std::wstring wide = Widen(title);
+  SetWindowTextW(root, wide.c_str());
 }
 
 std::wstring Widen(const std::string& utf8) {

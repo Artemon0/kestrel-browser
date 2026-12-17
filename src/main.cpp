@@ -1,4 +1,3 @@
-#include <filesystem>
 #include <string>
 
 #include "include/cef_app.h"
@@ -25,7 +24,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
   settings.no_sandbox = true;
   settings.multi_threaded_message_loop = false;
   settings.log_severity = LOGSEVERITY_WARNING;
-
+  settings.chrome_app_icon_id = 1;
+  CefString(&settings.user_agent_product) = "Kestrel/1.0.0";
   CefString(&settings.root_cache_path) = kestrel::platform::UserDataDir();
 
   if (!CefInitialize(main_args, settings, app, nullptr)) {
@@ -39,36 +39,29 @@ int APIENTRY wWinMain(HINSTANCE hInstance,
 
 #else
 
-#include <gtk/gtk.h>
-
 int main(int argc, char** argv) {
   kestrel::platform::ConfigureProcess();
 
   CefMainArgs main_args(argc, argv);
   CefRefPtr<kestrel::KestrelApp> app(new kestrel::KestrelApp());
 
-  // Child processes must exit before GTK is initialized.
   const int exit_code = CefExecuteProcess(main_args, app, nullptr);
   if (exit_code >= 0) {
     return exit_code;
   }
 
-  gtk_init(&argc, &argv);
-
   CefSettings settings;
   settings.no_sandbox = true;
   settings.multi_threaded_message_loop = false;
-  // The GTK main loop drives CEF through CefDoMessageLoopWork().
-  settings.external_message_pump = true;
   settings.log_severity = LOGSEVERITY_WARNING;
-
+  CefString(&settings.user_agent_product) = "Kestrel/1.0.0";
   CefString(&settings.root_cache_path) = kestrel::platform::UserDataDir();
 
   if (!CefInitialize(main_args, settings, app, nullptr)) {
     return 1;
   }
 
-  gtk_main();
+  CefRunMessageLoop();
   CefShutdown();
   return 0;
 }

@@ -5,34 +5,35 @@
 
 #include "fast_asset_cache.h"
 #include "include/cef_client.h"
+#include "include/cef_command_handler.h"
+#include "include/cef_display_handler.h"
+#include "include/cef_life_span_handler.h"
 #include "kestrel_request_handler.h"
-#include "tab_observer.h"
 #include "ublock/ublock_engine.h"
 
 namespace kestrel {
 
-// CEF client for a single browser instance.
+// Opens |url| as a foreground tab in the Chrome-style browser window that owns
+// |browser|. Falls back to navigating the current tab if opening a tab is not
+// available. Never opens a separate native window.
+void OpenUrlInNewTab(CefRefPtr<CefBrowser> browser, const std::string& url);
+
+// CEF client for Chrome-style Kestrel browsers.
 //
-// All popups (target="_blank", window.open, middle-click / Ctrl+click, etc.)
-// are intercepted and redirected to a new tab in the tab engine instead of
-// opening a separate native window.
+// Each Chrome-style tab gets its own CefBrowser and KestrelClient (created via
+// CefBrowserProcessHandler::GetDefaultClient or explicitly for the first
+// browser). Popups are redirected to tabs in the existing window and new-window
+// commands are disabled so the browser never opens a second native window.
 class KestrelClient : public CefClient,
                       public CefLifeSpanHandler,
                       public CefDisplayHandler,
-                      public CefLoadHandler {
+                      public CefCommandHandler {
  public:
-  // Constructor for a tab hosted inside the tabbed browser window.
-  KestrelClient(int tab_id,
-                TabObserver* observer,
-                ublock::ShieldStats* stats,
-                FastAssetCache* cache);
-
-  // Constructor for a standalone browser (no observer, quits app on close).
   KestrelClient(ublock::ShieldStats* stats, FastAssetCache* cache);
 
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
-  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefCommandHandler> GetCommandHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override {
     return request_handler_;
   }
@@ -58,23 +59,15 @@ class KestrelClient : public CefClient,
   // CefDisplayHandler:
   void OnTitleChange(CefRefPtr<CefBrowser> browser,
                      const CefString& title) override;
-  void OnAddressChange(CefRefPtr<CefBrowser> browser,
-                       CefRefPtr<CefFrame> frame,
-                       const CefString& url) override;
 
-  // CefLoadHandler:
-  void OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
-                            bool isLoading,
-                            bool canGoBack,
-                            bool canGoForward) override;
-
-  int tab_id() const { return tab_id_; }
-  TabObserver* observer() const { return observer_; }
+  // CefCommandHandler (Chrome style):
+  bool OnChromeCommand(CefRefPtr<CefBrowser> browser,
+                       int command_id,
+                       cef_window_open_disposition_t disposition) override;
+  bool IsChromeAppMenuItemVisible(CefRefPtr<CefBrowser> browser,
+                                  int command_id) override;
 
  private:
-  int tab_id_ = 0;
-  TabObserver* observer_ = nullptr;
-  bool quit_on_close_ = false;
   CefRefPtr<KestrelRequestHandler> request_handler_;
   std::list<CefRefPtr<CefBrowser>> browsers_;
 

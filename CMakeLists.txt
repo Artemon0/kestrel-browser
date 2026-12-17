@@ -74,21 +74,14 @@ set(KESTREL_COMMON_SOURCES
   src/main.cpp
   src/kestrel_app.h
   src/kestrel_app.cpp
-  src/browser_window.h
-  src/browser_window.cpp
   src/fast_asset_cache.h
   src/fast_asset_cache.cpp
-  src/history_store.h
-  src/history_store.cpp
   src/html_sanitizer_filter.h
   src/html_sanitizer_filter.cpp
   src/kestrel_request_handler.h
   src/kestrel_request_handler.cpp
   src/kestrel_client.h
   src/kestrel_client.cpp
-  src/tab_engine.h
-  src/tab_engine.cpp
-  src/tab_observer.h
   src/ublock/uri_utils.h
   src/ublock/uri_utils.cpp
   src/ublock/static_ext_filtering_db.h
@@ -110,15 +103,11 @@ if(WIN32)
   list(APPEND KESTREL_COMMON_SOURCES
     resources/kestrel.rc
     src/platform/platform_win32.cpp
-    src/browser_window_win32.cpp
-    src/omnibox_popup.h
-    src/omnibox_popup_win32.cpp
   )
   add_executable(kestrel WIN32 ${KESTREL_COMMON_SOURCES})
 else()
   list(APPEND KESTREL_COMMON_SOURCES
     src/platform/platform_gtk.cpp
-    src/browser_window_gtk.cpp
   )
   add_executable(kestrel ${KESTREL_COMMON_SOURCES})
 endif()
@@ -126,6 +115,10 @@ endif()
 SET_EXECUTABLE_TARGET_PROPERTIES(kestrel)
 
 target_compile_definitions(kestrel PRIVATE KESTREL_VERSION="${PROJECT_VERSION}")
+
+if(MSVC)
+  target_compile_options(kestrel PRIVATE /utf-8)
+endif()
 
 target_include_directories(kestrel PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -142,10 +135,13 @@ if(WIN32)
     dwmapi.lib
     uxtheme.lib
     comctl32.lib
+    propsys.lib
+    shell32.lib
+    ole32.lib
   )
 else()
   find_package(PkgConfig REQUIRED)
-  pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
+  pkg_check_modules(GDKPIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
   find_package(Threads REQUIRED)
 
   target_link_libraries(kestrel PRIVATE
@@ -153,7 +149,7 @@ else()
     optimized "${CEF_LIB_RELEASE}"
     libcef_dll_wrapper
     ${CEF_STANDARD_LIBS}
-    PkgConfig::GTK3
+    PkgConfig::GDKPIXBUF
     X11
     dl
     Threads::Threads

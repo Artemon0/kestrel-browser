@@ -1,6 +1,9 @@
 #include "platform/platform.h"
 
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
 #include <dirent.h>
 #include <unistd.h>
 
@@ -192,6 +195,93 @@ void MoveChildWindow(NativeHandle child, int x, int y, int width, int height) {
   XMoveResizeWindow(display, static_cast<Window>(child), x, y,
                     static_cast<unsigned int>(std::max(1, width)),
                     static_cast<unsigned int>(std::max(1, height)));
+  XFlush(display);
+}
+
+void ApplyWindowBranding(NativeHandle window) {
+  if (!window) return;
+  Display* display = GetXDisplay();
+  if (display == nullptr) return;
+
+  const Window xwindow = static_cast<Window>(window);
+  const std::filesystem::path exe_dir = GetExecutableDir();
+  const std::filesystem::path cwd = std::filesystem::current_path();
+  const std::vector<std::filesystem::path> candidates = {
+      exe_dir / "resources" / "kestrel.png",
+      exe_dir / ".." / "resources" / "kestrel.png",
+      exe_dir / ".." / "share" / "kestrel" / "resources" / "kestrel.png",
+      cwd / "resources" / "kestrel.png",
+      "/usr/share/icons/hicolor/256x256/apps/kestrel.png",
+  };
+
+  for (const auto& candidate : candidates) {
+    std::error_code ec;
+    if (!std::filesystem::exists(candidate, ec)) continue;
+    GError* error = nullptr;
+    GdkPixbuf* pixbuf =
+        gdk_pixbuf_new_from_file(candidate.string().c_str(), &error);
+    if (pixbuf == nullptr) {
+      if (error != nullptr) g_error_free(error);
+      continue;
+    }
+    if (!gdk_pixbuf_get_has_alpha(pixbuf)) {
+      GdkPixbuf* with_alpha =
+          gdk_pixbuf_add_alpha(pixbuf, FALSE, 0, 0, 0);
+      g_object_unref(pixbuf);
+      pixbuf = with_alpha;
+    }
+    if (pixbuf == nullptr) continue;
+
+    const int width = gdk_pixbuf_get_width(pixbuf);
+    const int height = gdk_pixbuf_get_height(pixbuf);
+    const int n_channels = gdk_pixbuf_get_n_channels(pixbuf);
+    const int rowstride = gdk_pixbuf_get_rowstride(pixbuf);
+    const guchar* pixels = gdk_pixbuf_get_pixels(pixbuf);
+
+    std::vector<unsigned long> icon;
+    icon.reserve(static_cast<size_t>(width) * height + 2);
+    icon.push_back(static_cast<unsigned long>(width));
+    icon.push_back(static_cast<unsigned long>(height));
+    for (int y = 0; y < height; ++y) {
+      const guchar* row = pixels + y * rowstride;
+      for (int x = 0; x < width; ++x) {
+        const guchar* px = row + x * n_channels;
+        const unsigned long r = px[0];
+        const unsigned long g = px[1];
+        const unsigned long b = px[2];
+        const unsigned long a = n_channels >= 4 ? px[3] : 255UL;
+        icon.push_back((a << 24) | (r << 16) | (g << 8) | b);
+      }
+    }
+    g_object_unref(pixbuf);
+
+    const Atom icon_atom = XInternAtom(display, "_NET_WM_ICON", False);
+    XChangeProperty(display, xwindow, icon_atom, XA_CARDINAL, 32,
+                    PropModeReplace,
+                    reinterpret_cast<const unsigned char*>(icon.data()),
+                    static_cast<int>(icon.size()));
+
+    XClassHint hint{};
+    hint.res_name = const_cast<char*>("kestrel");
+    hint.res_class = const_cast<char*>("Kestrel");
+    XSetClassHint(display, xwindow, &hint);
+    XFlush(display);
+    break;
+  }
+}
+
+void SetWindowTitle(NativeHandle window, const std::string& title) {
+  if (!window) return;
+  Display* display = GetXDisplay();
+  if (display == nullptr) return;
+  const Window xwindow = static_cast<Window>(window);
+  XStoreName(display, xwindow, title.c_str());
+  const Atom net_wm_name = XInternAtom(display, "_NET_WM_NAME", False);
+  const Atom utf8_string = XInternAtom(display, "UTF8_STRING", False);
+  XChangeProperty(display, xwindow, net_wm_name, utf8_string, 8,
+                  PropModeReplace,
+                  reinterpret_cast<const unsigned char*>(title.c_str()),
+                  static_cast<int>(title.size()));
   XFlush(display);
 }
 

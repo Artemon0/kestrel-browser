@@ -1,4 +1,5 @@
-# Generates resources/kestrel.ico and resources/kestrel.png.
+# Generates resources/kestrel.ico and resources/kestrel.png from
+# resources/kestrel_orig.png.
 # Requires Windows PowerShell with System.Drawing (runs on Windows only).
 # Usage: pwsh -File scripts/generate-icons.ps1
 
@@ -7,57 +8,47 @@ Add-Type -AssemblyName System.Drawing
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $resourcesDir = Resolve-Path (Join-Path $scriptDir "..\resources")
+$sourcePath = Join-Path $resourcesDir "kestrel_orig.png"
+
+if (-not (Test-Path $sourcePath)) {
+  throw "Source icon not found: $sourcePath"
+}
+
+$sourceImage = [System.Drawing.Image]::FromFile($sourcePath)
 
 function New-IconPng([int]$size) {
-  $bmp = New-Object System.Drawing.Bitmap $size, $size
+  $bmp = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
   $g.Clear([System.Drawing.Color]::Transparent)
+  $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
+  $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+  $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
 
-  $margin = [float]($size * 0.06)
-  $radius = [float]($size * 0.22)
-  $w = [float]($size - 2 * $margin)
-  $h = [float]($size - 2 * $margin)
-  $d = [float]($radius * 2)
+  $attributes = New-Object System.Drawing.Imaging.ImageAttributes
+  $attributes.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
 
-  $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $path.AddArc($margin, $margin, $d, $d, 180, 90)
-  $path.AddArc($margin + $w - $d, $margin, $d, $d, 270, 90)
-  $path.AddArc($margin + $w - $d, $margin + $h - $d, $d, $d, 0, 90)
-  $path.AddArc($margin, $margin + $h - $d, $d, $d, 90, 90)
-  $path.CloseFigure()
-
-  $rect = New-Object System.Drawing.RectangleF($margin, $margin, $w, $h)
-  $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
-    $rect,
-    [System.Drawing.Color]::FromArgb(66, 133, 244),
-    [System.Drawing.Color]::FromArgb(26, 115, 232),
-    45.0)
-  $g.FillPath($brush, $path)
-
-  $fontSize = [float]($size * 0.56)
-  $font = New-Object System.Drawing.Font(
-    "Segoe UI", $fontSize, [System.Drawing.FontStyle]::Bold,
-    [System.Drawing.GraphicsUnit]::Pixel)
-  $sf = New-Object System.Drawing.StringFormat
-  $sf.Alignment = [System.Drawing.StringAlignment]::Center
-  $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-  $textRect = New-Object System.Drawing.RectangleF(0, [float](-$size * 0.03), $size, $size)
-  $g.DrawString("K", $font, [System.Drawing.Brushes]::White, $textRect, $sf)
+  $destRect = New-Object System.Drawing.Rectangle(0, 0, $size, $size)
+  $g.DrawImage(
+    $sourceImage,
+    $destRect,
+    0, 0, $sourceImage.Width, $sourceImage.Height,
+    [System.Drawing.GraphicsUnit]::Pixel,
+    $attributes)
 
   $ms = New-Object System.IO.MemoryStream
   $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
   $bytes = $ms.ToArray()
+
   $ms.Dispose()
-  $font.Dispose()
-  $brush.Dispose()
-  $path.Dispose()
+  $attributes.Dispose()
   $g.Dispose()
   $bmp.Dispose()
   return $bytes
 }
 
-# PNG for Linux / desktop environments.
+# 256x256 PNG for Linux / desktop environments.
 $pngBytes = New-IconPng 256
 $pngPath = Join-Path $resourcesDir "kestrel.png"
 [System.IO.File]::WriteAllBytes($pngPath, $pngBytes)
@@ -99,4 +90,5 @@ for ($i = 0; $i -lt $images.Count; $i++) {
 $bw.Flush()
 $bw.Dispose()
 $fs.Dispose()
+$sourceImage.Dispose()
 Write-Host "Wrote $icoPath"

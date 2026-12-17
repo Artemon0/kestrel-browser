@@ -33,7 +33,9 @@ chmod +x "${APP_DIR}/kestrel"
 # CEF runtime shared libraries and data files copied next to the binary by CMake.
 shopt -s nullglob
 for f in "${BUILD_DIR}"/*.so "${BUILD_DIR}"/*.so.* "${BUILD_DIR}"/*.pak \
-         "${BUILD_DIR}"/*.dat "${BUILD_DIR}"/*.bin "${BUILD_DIR}"/*.json; do
+         "${BUILD_DIR}"/*.dat "${BUILD_DIR}"/*.bin "${BUILD_DIR}"/*.json \
+         "${BUILD_DIR}"/chrome-sandbox; do
+  [[ -e "$f" ]] || continue
   cp -a "$f" "${APP_DIR}/"
 done
 for d in locales swiftshader; do
@@ -79,7 +81,7 @@ Version: ${VERSION}
 Section: web
 Priority: optional
 Architecture: ${DEB_ARCH}
-Depends: libgtk-3-0, libx11-6
+Depends: libgtk-3-0, libgdk-pixbuf-2.0-0, libx11-6
 Installed-Size: ${INSTALLED_KB}
 Maintainer: Kestrel Browser <kestrel@users.noreply.github.com>
 Description: Fast lightweight Chromium-based web browser with built-in ad blocking

@@ -56,6 +56,12 @@ std::string ProcessTreeMemoryLabel();
 void ShowChildWindow(NativeHandle child, bool show);
 void MoveChildWindow(NativeHandle child, int x, int y, int width, int height);
 
+// Applies the Kestrel icon and taskbar identity to a top-level native window.
+void ApplyWindowBranding(NativeHandle window);
+
+// Sets the title of a top-level native window.
+void SetWindowTitle(NativeHandle window, const std::string& title);
+
 #ifdef _WIN32
 // UTF-8 <-> UTF-16 conversion helpers (the Windows UI uses wide strings).
 std::wstring Widen(const std::string& utf8);

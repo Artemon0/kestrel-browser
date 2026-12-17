@@ -225,11 +225,9 @@ CefRefPtr<CefResponseFilter> KestrelResourceRequestHandler::GetResourceResponseF
 
 KestrelRequestHandler::KestrelRequestHandler(ublock::ShieldStats* stats,
                                              FastAssetCache* cache,
-                                             TabObserver* observer,
-                                             int tab_id)
+                                             OpenUrlCallback open_url)
     : resource_handler_(new KestrelResourceRequestHandler(stats, cache)),
-      observer_(observer),
-      tab_id_(tab_id) {}
+      open_url_(std::move(open_url)) {}
 
 CefRefPtr<CefResourceRequestHandler> KestrelRequestHandler::GetResourceRequestHandler(
     CefRefPtr<CefBrowser> /*browser*/,
@@ -243,7 +241,7 @@ CefRefPtr<CefResourceRequestHandler> KestrelRequestHandler::GetResourceRequestHa
 }
 
 bool KestrelRequestHandler::OnOpenURLFromTab(
-    CefRefPtr<CefBrowser> /*browser*/,
+    CefRefPtr<CefBrowser> browser,
     CefRefPtr<CefFrame> /*frame*/,
     const CefString& target_url,
     WindowOpenDisposition target_disposition,
@@ -254,12 +252,12 @@ bool KestrelRequestHandler::OnOpenURLFromTab(
       target_disposition == CEF_WOD_NEW_POPUP ||
       target_disposition == CEF_WOD_NEW_WINDOW ||
       target_disposition == CEF_WOD_SINGLETON_TAB;
-  if (!wants_new_tab || observer_ == nullptr) {
+  if (!wants_new_tab || !open_url_) {
     return false;
   }
   std::string url = target_url.ToString();
   if (url.empty()) url = "about:blank";
-  observer_->OnOpenNewTab(url);
+  open_url_(browser, url);
   return true;
 }
 

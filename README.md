@@ -1,28 +1,33 @@
 # Kestrel Browser (C++20 / Chromium)
 
-A lightweight browser built on **Chromium (CEF — Chromium Embedded Framework)**, written entirely in **C++20** with native platform shells for **Windows (Win32)** and **Linux (GTK3 + X11)** — no Electron, Node.js, JavaScript, or heavy Chrome UI.
+A lightweight browser built on **Chromium (CEF — Chromium Embedded Framework)** in **C++20** for **Windows (Win32)** and **Linux (X11)**. Kestrel uses Chromium's full native **Chrome-style UI** (tabs, omnibox, menus, settings, DevTools, task manager) while all visible product names and branding are overridden to **Kestrel**.
 
-## Highlights
+## What is included
 
-1. **Lightweight Alloy WebView instead of the full Chrome shell** ([kestrel_app.cpp](src/kestrel_app.cpp), [tab_engine.cpp](src/tab_engine.cpp)):
-   - Uses `CEF_RUNTIME_STYLE_ALLOY` and embedded child `CefBrowser` views without Chrome services (Sync, Extensions, Translate, PDF, Spellcheck, BackForwardCache).
-   - `--renderer-process-limit=1` + `--process-per-site` consolidate rendering; inactive tabs are hidden with `WasHidden(true)` (releasing GPU tile memory) and hibernated after 60 seconds.
-2. **Fast native UI in Chromium style** ([browser_window.cpp](src/browser_window.cpp), [browser_window_win32.cpp](src/browser_window_win32.cpp), [browser_window_gtk.cpp](src/browser_window_gtk.cpp)):
-   - Rounded tabs (`#202124` / `#35363a`), pill omnibox with suggestions, navigation buttons, `Shield: ON/OFF`, and a live RAM/process counter.
-3. **Streaming HTML interception and cleaning in C++** ([html_sanitizer_filter.cpp](src/html_sanitizer_filter.cpp)):
-   - `HtmlSanitizerFilter` (`CefResponseFilter`) strips ad/inline-tracker `<script>` tags, `1x1` pixels, `prefetch`/`prerender`, cookie banners, and injects `content-visibility: auto`, `loading="lazy"`, `decoding="async"` before Blink parses the DOM.
-4. **uBlock Origin-style filtering + in-memory LRU cache** ([ublock_engine.cpp](src/ublock/ublock_engine.cpp), [fast_asset_cache.cpp](src/fast_asset_cache.cpp), [kestrel_request_handler.cpp](src/kestrel_request_handler.cpp)):
-   - Cancels ad/tracker requests before connection (`RV_CANCEL`) and serves cached assets from RAM.
-5. **Tabbed single-window experience**:
-   - Every link, popup, `target="_blank"`, `window.open`, middle-click or Ctrl+click opens in a new tab, never a separate browser window.
-   - The application registers an explicit AppUserModelID and embeds its own icon (`resources/kestrel.ico`), so the Windows taskbar shows the Kestrel icon instead of the Chromium one.
+1. **Chromium's own interface, rebranded to Kestrel**
+   - The main window is created with `CEF_RUNTIME_STYLE_CHROME`, giving the real Chromium tab strip, omnibox, toolbar, menus, downloads, settings, and DevTools instead of a custom shell.
+   - A `CefResourceBundleHandler` overrides Chromium's visible product strings (`IDS_PRODUCT_NAME`, window title format, about/settings labels, etc.) with **Kestrel**.
+   - Window titles use the format `"<page title> - Kestrel"`.
+   - The embedded icon (`resources/kestrel.ico`, generated from `resources/kestrel_orig.png`) is configured via `CefSettings.chrome_app_icon_id`, `WM_SETICON`, and an explicit Windows AppUserModelID (`Kestrel.Browser`), so the taskbar shows the Kestrel icon rather than Chromium's.
+   - On Linux, `_NET_WM_ICON` and `WM_CLASS` are set on the top-level window from `resources/kestrel.png`; the `.desktop` entry also uses the Kestrel icon and name.
+
+2. **Never opens a new window**
+   - `KestrelClient::OnBeforePopup` and `KestrelRequestHandler::OnOpenURLFromTab` intercept `target="_blank"`, `window.open`, middle-click/Ctrl+click, and popup requests and redirect them to a **new tab in the existing window** (via the Chrome UI `IDC_NEW_TAB` command, with a same-tab fallback).
+   - Chrome commands that create separate windows (`IDC_NEW_WINDOW`, incognito/isolated windows, move tab to new window, open in Chrome) are disabled and hidden from the app menu.
+
+3. **Built-in filtering and HTML cleaning** ([ublock_engine.cpp](src/ublock/ublock_engine.cpp), [html_sanitizer_filter.cpp](src/html_sanitizer_filter.cpp), [kestrel_request_handler.cpp](src/kestrel_request_handler.cpp), [fast_asset_cache.cpp](src/fast_asset_cache.cpp))
+   - uBlock Origin-style filter engine (bundled filter lists in `resources/ublock_filters`).
+   - `HtmlSanitizerFilter` streams HTML responses and strips ad/tracker scripts and trackers before Blink parses the DOM.
+   - `FastAssetCache` serves cacheable assets from an in-memory LRU cache and cancels blocked requests before connecting.
+
+4. **History, omnibox suggestions, and downloads** are provided by Chromium's Chrome UI/profile, stored under the Kestrel user data directory (`%LOCALAPPDATA%\KestrelBrowser\UserData` on Windows, `~/.local/share/KestrelBrowser/UserData` on Linux).
 
 ## Requirements
 
 - **Common:** CMake 3.21+, a C++20 compiler, Ninja (recommended), Git.
 - **Windows x64:** Visual Studio 2022 (or Build Tools) with the Desktop C++ workload, or LLVM/clang-cl; PowerShell 7+ optional.
-- **Linux x64:** `gcc`/`clang`, `pkg-config`, GTK3 development headers (`libgtk-3-dev`), X11 development headers (`libx11-dev`), `dpkg-deb` (optional, for `.deb` packaging).
-- CEF binary distribution (downloaded automatically by the setup scripts below).
+- **Linux x64:** `gcc`/`clang`, `pkg-config`, X11 development headers (`libx11-dev`), gdk-pixbuf development headers (`libgdk-pixbuf-2.0-dev`), `dpkg-deb` (optional for `.deb` packaging).
+- CEF binary distribution (downloaded automatically by the setup scripts below; use version 156+ for Chrome style support).
 
 ## Build and run — Windows x64
 
@@ -36,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File scripts/setup-cef.ps1
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF
 cmake --build build --target kestrel
 
-# 3. Run
+# 3. Run (an optional URL opens in the first tab)
 .\build\kestrel.exe
 ```
 
@@ -46,11 +51,11 @@ cmake --build build --target kestrel
 # Stage a clean dist\kestrel\ directory
 .\scripts\package-windows.ps1
 
-# Build dist\kestrel-setup.exe with Inno Setup 6 (installed via winget install JRSoftware.InnoSetup)
+# Build dist\kestrel-setup.exe with Inno Setup 6 (winget install JRSoftware.InnoSetup)
 .\installer\build-installer.ps1
 ```
 
-Icons (`resources/kestrel.ico`, `resources/kestrel.png`) are generated by `scripts/generate-icons.ps1` (requires Windows PowerShell with `System.Drawing`).
+Icons (`resources/kestrel.ico`, `resources/kestrel.png`) are generated from `resources/kestrel_orig.png` by `scripts/generate-icons.ps1` (requires Windows PowerShell with `System.Drawing`).
 
 ## Build and run — Linux x64
 
@@ -58,13 +63,14 @@ Icons (`resources/kestrel.ico`, `resources/kestrel.png`) are generated by `scrip
 # 1. Install build dependencies (Debian/Ubuntu)
 sudo apt-get update
 sudo apt-get install -y build-essential cmake ninja-build pkg-config \
-  libgtk-3-dev libx11-dev libnss3 libatk1.0-0 libatk-bridge2.0-0 \
+  libx11-dev libgdk-pixbuf-2.0-dev libgtk-3-0 \
+  libnss3 libatk1.0-0 libatk-bridge2.0-0 \
   libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
   libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64
-# On Ubuntu 22.04 / Debian use libasound2 instead of libasound2t64
-# (the CEF runtime needs it at launch; it is not required to compile).
+# On Ubuntu 22.04 / Debian use libasound2 instead of libasound2t64.
 
 # 2. Download the latest stable CEF Linux x64 minimal SDK into third_party/cef
+chmod +x scripts/setup-cef.sh scripts/package-linux.sh
 ./scripts/setup-cef.sh
 
 # 3. Configure and build
@@ -85,23 +91,27 @@ cmake --build build --target kestrel
 
 ## Continuous integration and releases
 
-`.github/workflows/release.yml` builds, packages and publishes installers whenever a version tag (`v*`, for example `v1.0.0`) is pushed:
+`.github/workflows/release.yml` runs on pushes to `main`, on pushes of version tags (`v*`), and manually via `workflow_dispatch`:
 
 - **Windows job:** installs CEF, configures and builds with CMake/Ninja, stages `dist/kestrel`, compiles `dist/kestrel-setup.exe` with Inno Setup, and uploads it as a release artifact.
-- **Linux job:** installs GTK3/X11 dependencies and CEF, builds, runs `scripts/package-linux.sh`, and uploads the `.tar.gz` and `.deb` artifacts.
-- **Release job:** creates a GitHub Release for the tag and attaches all built packages.
+- **Linux job:** installs X11/gdk-pixbuf dependencies and CEF, builds, runs `scripts/package-linux.sh`, and uploads the `.tar.gz` and `.deb` artifacts.
+- **Release job:** for `v*` tags only, creates a GitHub Release and attaches all built packages.
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+# Push the code first (this also triggers a build on main),
+# then push the version tag to publish the GitHub Release:
+git push origin main
+git tag v1.0.1
+git push origin v1.0.1
 ```
+
+> If a tag was pushed in the same commit that introduced `.github/workflows/release.yml`, GitHub registers the workflow just after processing the push event and that first tag run may not appear. Push a subsequent commit/tag (or run the workflow via **Actions → Build and Release → Run workflow**).
 
 ## Project layout
 
-- `src/` — shared C++20 browser code (tab engine, CEF client, request handler, HTML sanitizer, uBlock port, history/omnibox, fast asset cache).
-- `src/platform/` — platform abstraction (`platform_win32.cpp`, `platform_gtk.cpp`).
-- `src/browser_window.cpp` — shared shell logic; `browser_window_win32.cpp` and `browser_window_gtk.cpp` — native UIs.
-- `resources/` — icons, `.rc` resource script, Linux `.desktop` entry and bundled filter lists.
-- `scripts/` — CEF setup, build, packaging and icon generation scripts.
+- `src/` — C++20 browser code (CEF app/client, Chrome-style window setup, request handler, HTML sanitizer, uBlock port, fast asset cache).
+- `src/platform/` — platform abstraction (`platform_win32.cpp`, `platform_gtk.cpp` for Windows/Linux window branding, paths, and process helpers).
+- `resources/` — original icon (`kestrel_orig.png`), generated `.ico`/`.png`, Windows `.rc`, Linux `.desktop` entry, and bundled filter lists.
+- `scripts/` — CEF setup, build, packaging, and icon generation scripts.
 - `installer/` — Inno Setup / NSIS installer definitions and the standalone Win32 installer source.
 - `.github/workflows/release.yml` — CI/CD build and release pipeline.
