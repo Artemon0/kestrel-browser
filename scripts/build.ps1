@@ -24,6 +24,12 @@ if (-not $vcvars) {
 Write-Host "Using VS toolchain: $vcvars"
 Write-Host "Repo root: $repoRoot"
 
+# Ensure the bundled AdGuard Browser Extension has been downloaded.
+$adguardManifest = Join-Path $repoRoot "third_party\adguard\chrome-mv3\manifest.json"
+if (-not (Test-Path $adguardManifest)) {
+    & (Join-Path $scriptDir "setup-adguard.ps1")
+}
+
 # --- Write a temporary .cmd that runs everything in one cmd session (so env vars persist) ---
 $cmdContent = @'
 cd /d "REPO_ROOT_PLACEHOLDER"

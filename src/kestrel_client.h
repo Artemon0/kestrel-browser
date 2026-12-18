@@ -9,69 +9,56 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_life_span_handler.h"
 #include "kestrel_request_handler.h"
-#include "ublock/ublock_engine.h"
 
 namespace kestrel {
 
-// Opens |url| as a foreground tab in the Chrome-style browser window that owns
-// |browser|. Falls back to navigating the current tab if opening a tab is not
-// available. Never opens a separate native window.
-void OpenUrlInNewTab(CefRefPtr<CefBrowser> browser, const std::string& url);
+    // Opens |url| as a foreground tab in the Chrome-style browser window that owns
+    // |browser|. Falls back to navigating the current tab if opening a tab is not
+    // available. Never opens a separate native window.
+    void OpenUrlInNewTab(CefRefPtr<CefBrowser> browser, const std::string &url);
 
-// CEF client for Chrome-style Kestrel browsers.
-//
-// Each Chrome-style tab gets its own CefBrowser and KestrelClient (created via
-// CefBrowserProcessHandler::GetDefaultClient or explicitly for the first
-// browser). Popups are redirected to tabs in the existing window and new-window
-// commands are disabled so the browser never opens a second native window.
-class KestrelClient : public CefClient,
-                      public CefLifeSpanHandler,
-                      public CefDisplayHandler,
-                      public CefCommandHandler {
- public:
-  KestrelClient(ublock::ShieldStats* stats, FastAssetCache* cache);
+    // CEF client for Chrome-style Kestrel browsers.
+    //
+    // Each Chrome-style tab gets its own CefBrowser and KestrelClient (created via
+    // CefBrowserProcessHandler::GetDefaultClient or explicitly for the first
+    // browser). Popups are redirected to tabs in the existing window and new-window
+    // commands are disabled so the browser never opens a second native window.
+    class KestrelClient : public CefClient,
+                          public CefLifeSpanHandler,
+                          public CefDisplayHandler,
+                          public CefCommandHandler {
+    public:
+        explicit KestrelClient(FastAssetCache *cache);
 
-  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
-  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
-  CefRefPtr<CefCommandHandler> GetCommandHandler() override { return this; }
-  CefRefPtr<CefRequestHandler> GetRequestHandler() override {
-    return request_handler_;
-  }
+        CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+        CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+        CefRefPtr<CefCommandHandler> GetCommandHandler() override { return this; }
+        CefRefPtr<CefRequestHandler> GetRequestHandler() override { return request_handler_; }
 
-  // CefLifeSpanHandler:
-  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
-  bool DoClose(CefRefPtr<CefBrowser> browser) override;
-  void OnBeforeClose(CefRefPtr<CefBrowser> browser) override;
-  bool OnBeforePopup(CefRefPtr<CefBrowser> browser,
-                     CefRefPtr<CefFrame> frame,
-                     int popup_id,
-                     const CefString& target_url,
-                     const CefString& target_frame_name,
-                     WindowOpenDisposition target_disposition,
-                     bool user_gesture,
-                     const CefPopupFeatures& popupFeatures,
-                     CefWindowInfo& windowInfo,
-                     CefRefPtr<CefClient>& client,
-                     CefBrowserSettings& settings,
-                     CefRefPtr<CefDictionaryValue>& extra_info,
-                     bool* no_javascript_access) override;
+        // CefLifeSpanHandler:
+        void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
+        bool DoClose(CefRefPtr<CefBrowser> browser) override;
+        void OnBeforeClose(CefRefPtr<CefBrowser> browser) override;
+        bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int popup_id,
+                           const CefString &target_url, const CefString &target_frame_name,
+                           WindowOpenDisposition target_disposition, bool user_gesture,
+                           const CefPopupFeatures &popupFeatures, CefWindowInfo &windowInfo,
+                           CefRefPtr<CefClient> &client, CefBrowserSettings &settings,
+                           CefRefPtr<CefDictionaryValue> &extra_info, bool *no_javascript_access) override;
 
-  // CefDisplayHandler:
-  void OnTitleChange(CefRefPtr<CefBrowser> browser,
-                     const CefString& title) override;
+        // CefDisplayHandler:
+        void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString &title) override;
 
-  // CefCommandHandler (Chrome style):
-  bool OnChromeCommand(CefRefPtr<CefBrowser> browser,
-                       int command_id,
-                       cef_window_open_disposition_t disposition) override;
-  bool IsChromeAppMenuItemVisible(CefRefPtr<CefBrowser> browser,
-                                  int command_id) override;
+        // CefCommandHandler (Chrome style):
+        bool OnChromeCommand(CefRefPtr<CefBrowser> browser, int command_id,
+                             cef_window_open_disposition_t disposition) override;
+        bool IsChromeAppMenuItemVisible(CefRefPtr<CefBrowser> browser, int command_id) override;
 
- private:
-  CefRefPtr<KestrelRequestHandler> request_handler_;
-  std::list<CefRefPtr<CefBrowser>> browsers_;
+    private:
+        CefRefPtr<KestrelRequestHandler> request_handler_;
+        std::list<CefRefPtr<CefBrowser>> browsers_;
 
-  IMPLEMENT_REFCOUNTING(KestrelClient);
-};
+        IMPLEMENT_REFCOUNTING(KestrelClient);
+    };
 
-}  // namespace kestrel
+} // namespace kestrel

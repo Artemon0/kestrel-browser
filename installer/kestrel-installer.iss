@@ -43,13 +43,13 @@ SelectionTextColor=FFFFFF
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
-Name: "startmenuicon"; Description: "Create a Start Menu shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: checkedonce
+Name: "startmenuicon"; Description: "Create a Start Menu shortcut"; GroupDescription: "Shortcuts:"; Flags: checkedonce
 
 [Components]
 Name: "program"; Description: "Browser files"; Types: full compact custom; Flags: fixed
 Name: "shortcuts"; Description: "Shortcuts"; Types: full compact custom
-Name: "extensions"; Description: "Extension support (uBlock Origin)"; Types: full custom
+Name: "extensions"; Description: "Built-in AdGuard ad blocker (bundled extension)"; Types: full custom
 
 [Dirs]
 Name: "{app}"

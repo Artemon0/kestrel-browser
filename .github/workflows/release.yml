@@ -35,6 +35,10 @@ jobs:
         shell: pwsh
         run: ./scripts/setup-cef.ps1
 
+      - name: Download AdGuard Browser Extension
+        shell: pwsh
+        run: ./scripts/setup-adguard.ps1
+
       - name: Configure
         shell: pwsh
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF
@@ -101,10 +105,11 @@ jobs:
             libxfixes-dev libxrandr-dev libgbm-dev \
             libpango1.0-dev libcairo2-dev libasound2-dev
 
-      - name: Download CEF SDK
+      - name: Download CEF SDK and AdGuard extension
         run: |
-          chmod +x scripts/setup-cef.sh scripts/package-linux.sh
+          chmod +x scripts/setup-cef.sh scripts/setup-adguard.sh scripts/package-linux.sh
           ./scripts/setup-cef.sh
+          ./scripts/setup-adguard.sh
 
       - name: Configure
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=OFF
