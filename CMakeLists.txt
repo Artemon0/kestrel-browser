@@ -29,13 +29,18 @@ if(NOT EXISTS "${CEF_ROOT}/cmake/FindCEF.cmake")
   message(FATAL_ERROR "CEF SDK not found at ${CEF_ROOT}. Run scripts/setup-cef.ps1 (Windows) or scripts/setup-cef.sh (Linux) first.")
 endif()
 
-set(KESTREL_ADGUARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/adguard/chrome-mv3" CACHE PATH "Path to the bundled AdGuard Browser Extension")
-if(NOT EXISTS "${KESTREL_ADGUARD_DIR}/manifest.json")
-  message(FATAL_ERROR "AdGuard Browser Extension not found at ${KESTREL_ADGUARD_DIR}. Run scripts/setup-adguard.ps1 (Windows) or scripts/setup-adguard.sh (Linux) first.")
+set(KESTREL_ADGUARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/adguard/filters" CACHE PATH "Path to the bundled AdGuard filter lists")
+if(NOT EXISTS "${KESTREL_ADGUARD_DIR}" OR EXISTS "${KESTREL_ADGUARD_DIR}/manifest.json")
+  set(KESTREL_ADGUARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/adguard/filters" CACHE PATH "Path to the bundled AdGuard filter lists" FORCE)
 endif()
-get_filename_component(KESTREL_ADGUARD_NAME "${KESTREL_ADGUARD_DIR}" NAME)
+if(NOT EXISTS "${KESTREL_ADGUARD_DIR}")
+  message(FATAL_ERROR "AdGuard filter lists not found at ${KESTREL_ADGUARD_DIR}. Run scripts/setup-adguard.ps1 (Windows) or scripts/setup-adguard.sh (Linux) first.")
+endif()
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CEF_ROOT}/cmake")
+# Kestrel runs with settings.no_sandbox = true, so the CEF sandbox libraries are
+# neither required nor linked (cef_sandbox_lib is not shipped on Linux).
+set(USE_SANDBOX OFF CACHE BOOL "Enable or disable use of the CEF sandbox." FORCE)
 find_package(CEF REQUIRED)
 
 # CEF's flags enable warnings-as-errors (-Werror on Linux, /WX on Windows).
@@ -86,12 +91,10 @@ add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} libcef_dll_wrapper)
 
 set(KESTREL_COMMON_SOURCES
   src/main.cpp
-  src/adguard_extension.h
-  src/adguard_extension.cpp
+  src/adblock_engine.h
+  src/adblock_engine.cpp
   src/kestrel_app.h
   src/kestrel_app.cpp
-  src/fast_asset_cache.h
-  src/fast_asset_cache.cpp
   src/kestrel_request_handler.h
   src/kestrel_request_handler.cpp
   src/kestrel_client.h
@@ -162,17 +165,17 @@ else()
   )
 endif()
 
-if(USE_SANDBOX)
-  target_link_libraries(kestrel PRIVATE cef_sandbox_lib)
-endif()
-
 # Copy CEF binaries & resources next to the executable.
 COPY_FILES(kestrel "${CEF_BINARY_FILES}" "${CEF_BINARY_DIR}" "$<TARGET_FILE_DIR:kestrel>")
 COPY_FILES(kestrel "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "$<TARGET_FILE_DIR:kestrel>")
 
-# Copy the bundled AdGuard Browser Extension and app icon next to the executable.
-COPY_FILES(kestrel "${KESTREL_ADGUARD_NAME}" "${KESTREL_ADGUARD_DIR}/.."
-           "$<TARGET_FILE_DIR:kestrel>/resources/adguard")
+# Copy the bundled AdGuard filter lists and app icon next to the executable.
+# Remove any stale filter files first so removed/renamed lists do not linger.
+add_custom_command(TARGET kestrel POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:kestrel>/resources/adguard/filters"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${KESTREL_ADGUARD_DIR}"
+          "$<TARGET_FILE_DIR:kestrel>/resources/adguard/filters"
+  VERBATIM)
 COPY_FILES(kestrel "kestrel.png" "${CMAKE_CURRENT_SOURCE_DIR}/resources"
            "$<TARGET_FILE_DIR:kestrel>/resources")
 
@@ -185,7 +188,7 @@ if(UNIX)
   install(FILES resources/kestrel.png
           DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")
   install(DIRECTORY "${KESTREL_ADGUARD_DIR}/"
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/kestrel/resources/adguard/${KESTREL_ADGUARD_NAME}")
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/kestrel/resources/adguard/filters")
 endif()
 
 PRINT_CEF_CONFIG()

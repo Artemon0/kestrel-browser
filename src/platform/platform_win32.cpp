@@ -1,5 +1,6 @@
 #include "platform/platform.h"
 
+#include <wtypes.h>
 #include <propkey.h>
 #include <propvarutil.h>
 #include <psapi.h>
@@ -69,18 +70,18 @@ namespace kestrel::platform {
         return Narrow((dir / L"history.tsv").wstring());
     }
 
-    std::string AdGuardExtensionSourceDir() {
+    std::string AdGuardFiltersDir() {
         const std::filesystem::path exe_dir = GetExecutableDir();
         const std::filesystem::path cwd = std::filesystem::current_path();
         const std::vector<std::filesystem::path> candidates = {
-                exe_dir / L"resources" / L"adguard" / L"chrome-mv3",
-                exe_dir.parent_path() / L"resources" / L"adguard" / L"chrome-mv3",
-                exe_dir.parent_path().parent_path() / L"resources" / L"adguard" / L"chrome-mv3",
-                cwd / L"resources" / L"adguard" / L"chrome-mv3",
+                exe_dir / L"resources" / L"adguard" / L"filters",
+                exe_dir.parent_path() / L"resources" / L"adguard" / L"filters",
+                exe_dir.parent_path().parent_path() / L"resources" / L"adguard" / L"filters",
+                cwd / L"resources" / L"adguard" / L"filters",
         };
         for (const auto &candidate: candidates) {
             std::error_code ec;
-            if (std::filesystem::exists(candidate / L"manifest.json", ec)) {
+            if (std::filesystem::is_directory(candidate, ec)) {
                 return Narrow(candidate.wstring());
             }
         }
@@ -152,8 +153,8 @@ namespace kestrel::platform {
         SetWindowPos(child, nullptr, x, y, std::max(1, width), std::max(1, height), SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
-    void ApplyWindowBranding(NativeHandle window) {
-        if (!window) return;
+    bool ApplyWindowBranding(NativeHandle window) {
+        if (!window) return false;
         HWND root = GetAncestor(window, GA_ROOT);
         if (!root) root = window;
 
@@ -191,14 +192,15 @@ namespace kestrel::platform {
 
         SetWindowPos(root, nullptr, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        return true;
     }
 
-    void SetWindowTitle(NativeHandle window, const std::string &title) {
-        if (!window) return;
+    bool SetWindowTitle(NativeHandle window, const std::string &title) {
+        if (!window) return false;
         HWND root = GetAncestor(window, GA_ROOT);
         if (!root) root = window;
         const std::wstring wide = Widen(title);
-        SetWindowTextW(root, wide.c_str());
+        return SetWindowTextW(root, wide.c_str()) != 0;
     }
 
     std::wstring Widen(const std::string &utf8) {

@@ -1,9 +1,9 @@
 #include "kestrel_app.h"
 
+#include <cstdio>
 #include <string>
 #include <unordered_map>
 
-#include "adguard_extension.h"
 #include "include/cef_browser.h"
 #include "include/cef_command_line.h"
 #include "include/cef_id_mappers.h"
@@ -11,13 +11,67 @@
 #include "include/cef_values.h"
 #include "include/wrapper/cef_helpers.h"
 #include "kestrel_client.h"
+#include "platform/platform.h"
 
 namespace kestrel {
+    namespace {
+
+        std::string Base64Encode(const std::string &input) {
+            static constexpr char kAlphabet[] =
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string out;
+            out.reserve(((input.size() + 2) / 3) * 4);
+            size_t i = 0;
+            while (i + 2 < input.size()) {
+                const uint32_t chunk = (static_cast<uint32_t>(static_cast<unsigned char>(input[i])) << 16) |
+                                       (static_cast<uint32_t>(static_cast<unsigned char>(input[i + 1])) << 8) |
+                                       static_cast<uint32_t>(static_cast<unsigned char>(input[i + 2]));
+                out.push_back(kAlphabet[(chunk >> 18) & 63]);
+                out.push_back(kAlphabet[(chunk >> 12) & 63]);
+                out.push_back(kAlphabet[(chunk >> 6) & 63]);
+                out.push_back(kAlphabet[chunk & 63]);
+                i += 3;
+            }
+            if (i < input.size()) {
+                uint32_t chunk = static_cast<uint32_t>(static_cast<unsigned char>(input[i])) << 16;
+                if (i + 1 < input.size()) {
+                    chunk |= static_cast<uint32_t>(static_cast<unsigned char>(input[i + 1])) << 8;
+                }
+                out.push_back(kAlphabet[(chunk >> 18) & 63]);
+                out.push_back(kAlphabet[(chunk >> 12) & 63]);
+                out.push_back(i + 1 < input.size() ? kAlphabet[(chunk >> 6) & 63] : '=');
+                out.push_back('=');
+            }
+            return out;
+        }
+
+        void InjectCosmeticCss(CefRefPtr<CefFrame> frame, const std::string &url, const std::string &css) {
+            if (!frame || css.empty()) return;
+            const std::string encoded = Base64Encode(css);
+            std::string script =
+                    "(function(){try{"
+                    "var b=atob('" + encoded + "');"
+                    "var u=new Uint8Array(b.length);"
+                    "for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);"
+                    "var css=new TextDecoder('utf-8').decode(u);"
+                    "var apply=function(){try{"
+                    "var s=document.getElementById('kestrel-adblock-style');"
+                    "if(!s){s=document.createElement('style');s.id='kestrel-adblock-style';"
+                    "(document.head||document.documentElement).appendChild(s);}"
+                    "if(s.textContent!==css)s.textContent=css;"
+                    "}catch(e){}};"
+                    "if(document.documentElement)apply();"
+                    "else document.addEventListener('DOMContentLoaded',apply,{once:true});"
+                    "}catch(e){}})();";
+            frame->ExecuteJavaScript(CefString(script), CefString(url), 0);
+        }
+
+    } // namespace
 
     CefRefPtr<CefClient> KestrelApp::GetDefaultClient() {
         // Used by Chrome style for every tab created via the Chrome UI (Ctrl+T, the
         // new-tab button, popups that we redirect to tabs, etc.).
-        return new KestrelClient(&cache_);
+        return new KestrelClient(&adblock_engine_);
     }
 
     void KestrelApp::OnBeforeCommandLineProcessing(const CefString &process_type,
@@ -28,24 +82,13 @@ namespace kestrel {
         command_line->AppendSwitch("disable-component-update");
         command_line->AppendSwitch("disable-domain-reliability");
         command_line->AppendSwitch("disable-sync");
+        command_line->AppendSwitch("disable-component-extensions-with-background-pages");
         command_line->AppendSwitch("no-pings");
         command_line->AppendSwitch("disable-popup-blocking");
         command_line->AppendSwitchWithValue("disable-features",
                                             "MediaRouter,OptimizationHints,BackForwardCache,"
-                                            "InterestFeedContentSuggestions,AutofillServerCommunication");
-
-        // Load the bundled AdGuard Browser Extension (MV3) automatically. The
-        // extension directory is copied into the user data directory first because
-        // Chromium needs write access there for generated declarativeNetRequest
-        // ruleset indexes.
-        if (process_type.empty()) {
-            const std::string adguard_dir = PrepareBundledAdGuardExtension();
-            if (!adguard_dir.empty()) {
-                const std::string existing = command_line->GetSwitchValue("load-extension").ToString();
-                const std::string value = existing.empty() ? adguard_dir : existing + "," + adguard_dir;
-                command_line->AppendSwitchWithValue("load-extension", value);
-            }
-        }
+                                            "InterestFeedContentSuggestions,AutofillServerCommunication,"
+                                            "SpareRendererForSitePerProcess,Translate");
 
 #ifdef _WIN32
         const std::string platform_token = "Windows NT 10.0; Win64; x64";
@@ -56,21 +99,20 @@ namespace kestrel {
                                                                   ") AppleWebKit/537.36 (KHTML, like Gecko) "
                                                                   "Kestrel/1.0.0 Safari/537.36");
 
-        // Expose the V8 gc() function to the bundled AdGuard background worker so
-        // it can release transient memory from its startup filter parsing instead of
-        // holding 50+ MB of garbage until the browser's idle memory reducer runs.
-        {
-            const std::string existing = command_line->GetSwitchValue("js-flags").ToString();
-            const std::string value =
-                    existing.empty() ? "--expose-gc"
-                                     : (existing.find("--expose-gc") == std::string::npos ? existing + " --expose-gc"
-                                                                                          : existing);
-            command_line->AppendSwitchWithValue("js-flags", value);
-        }
     }
 
     void KestrelApp::OnContextInitialized() {
         CEF_REQUIRE_UI_THREAD();
+
+        // The ad blocker is built into Kestrel: filter lists are parsed in the
+        // browser process and requests are cancelled natively in CEF's request
+        // handler. No AdGuard extension or extension service worker is loaded.
+        const std::string filters_dir = platform::AdGuardFiltersDir();
+        if (!filters_dir.empty()) {
+            adblock_engine_.LoadFromDirectory(filters_dir, AdblockEngine::LoadMode::NetworkOnly);
+        }
+        std::fprintf(stderr, "[kestrel] native ad blocker: %zu network rules loaded\n",
+                     adblock_engine_.NetworkRuleCount());
 
         // Enable Cloudflare 1.1.1.1 DNS-over-HTTPS by default.
         if (auto ctx = CefRequestContext::GetGlobalContext()) {
@@ -113,8 +155,28 @@ namespace kestrel {
             }
         }
 
-        CefRefPtr<KestrelClient> client(new KestrelClient(&cache_));
+        CefRefPtr<KestrelClient> client(new KestrelClient(&adblock_engine_));
         CefBrowserHost::CreateBrowser(window_info, client, start_url, browser_settings, nullptr, nullptr);
+    }
+
+    void KestrelApp::OnContextCreated(CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<CefFrame> frame,
+                                      CefRefPtr<CefV8Context> /*context*/) {
+        if (!frame || !frame->IsValid()) return;
+        const std::string url = frame->GetURL().ToString();
+        if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return;
+
+        if (!cosmetic_engine_loaded_) {
+            cosmetic_engine_loaded_ = true;
+            const std::string filters_dir = platform::AdGuardFiltersDir();
+            if (!filters_dir.empty()) {
+                adblock_engine_.LoadFromDirectory(filters_dir, AdblockEngine::LoadMode::CosmeticOnly);
+            }
+        }
+
+        const std::string css = adblock_engine_.CosmeticCssForUrl(url);
+        if (!css.empty()) {
+            InjectCosmeticCss(frame, url, css);
+        }
     }
 
     bool KestrelApp::GetLocalizedString(int string_id, CefString &string) {

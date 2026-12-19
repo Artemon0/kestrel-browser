@@ -1,145 +1,94 @@
 #include "kestrel_request_handler.h"
 
-#include <algorithm>
-#include <cctype>
-#include <cstring>
+#include <string>
 
-#include "include/cef_resource_handler.h"
+#include "include/cef_browser.h"
+#include "include/cef_frame.h"
+#include "include/cef_request.h"
 
 namespace kestrel {
     namespace {
 
-        std::string ToLowerAscii(std::string_view input) {
-            std::string out(input);
-            std::transform(out.begin(), out.end(), out.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return out;
+        AdblockResourceType ToAdblockResourceType(cef_resource_type_t type, const std::string &url) {
+            if (url.rfind("ws://", 0) == 0 || url.rfind("wss://", 0) == 0) {
+                return AdblockResourceType::Websocket;
+            }
+            switch (type) {
+                case RT_MAIN_FRAME:
+                case RT_NAVIGATION_PRELOAD_MAIN_FRAME:
+                    return AdblockResourceType::Document;
+                case RT_SUB_FRAME:
+                case RT_NAVIGATION_PRELOAD_SUB_FRAME:
+                    return AdblockResourceType::Subdocument;
+                case RT_STYLESHEET:
+                    return AdblockResourceType::Stylesheet;
+                case RT_SCRIPT:
+                case RT_WORKER:
+                case RT_SHARED_WORKER:
+                case RT_SERVICE_WORKER:
+                    return AdblockResourceType::Script;
+                case RT_IMAGE:
+                    return AdblockResourceType::Image;
+                case RT_FONT_RESOURCE:
+                    return AdblockResourceType::Font;
+                case RT_MEDIA:
+                    return AdblockResourceType::Media;
+                case RT_XHR:
+                    return AdblockResourceType::Xhr;
+                case RT_PING:
+                    return AdblockResourceType::Ping;
+                case RT_OBJECT:
+                case RT_PLUGIN_RESOURCE:
+                    return AdblockResourceType::Object;
+                default:
+                    return AdblockResourceType::Other;
+            }
         }
 
-        class CachedResourceHandler : public CefResourceHandler {
-        public:
-            explicit CachedResourceHandler(CachedAsset asset) : asset_(std::move(asset)) {}
-
-            bool Open(CefRefPtr<CefRequest> /*request*/, bool &handle_request,
-                      CefRefPtr<CefCallback> /*callback*/) override {
-                handle_request = true;
-                return true;
-            }
-
-            void GetResponseHeaders(CefRefPtr<CefResponse> response, int64_t &response_length,
-                                    CefString & /*redirectUrl*/) override {
-                response->SetStatus(asset_.status_code);
-                response->SetStatusText(asset_.status_text);
-                response->SetMimeType(asset_.mime_type.empty() ? "application/octet-stream" : asset_.mime_type);
-                response_length = static_cast<int64_t>(asset_.body.size());
-            }
-
-            bool Read(void *data_out, int bytes_to_read, int &bytes_read,
-                      CefRefPtr<CefResourceReadCallback> /*callback*/) override {
-                if (offset_ >= asset_.body.size()) {
-                    bytes_read = 0;
-                    return false;
-                }
-                const size_t remaining = asset_.body.size() - offset_;
-                const size_t to_copy = std::min(remaining, static_cast<size_t>(std::max(0, bytes_to_read)));
-                std::memcpy(data_out, asset_.body.data() + offset_, to_copy);
-                offset_ += to_copy;
-                bytes_read = static_cast<int>(to_copy);
-                return true;
-            }
-
-            void Cancel() override {}
-
-        private:
-            CachedAsset asset_;
-            size_t offset_ = 0;
-
-            IMPLEMENT_REFCOUNTING(CachedResourceHandler);
-        };
-
-        class CacheCaptureFilter : public CefResponseFilter {
-        public:
-            CacheCaptureFilter(std::string url, std::string mime_type, int status_code, std::string status_text,
-                               FastAssetCache *cache) :
-                url_(std::move(url)), mime_type_(std::move(mime_type)), status_code_(status_code),
-                status_text_(std::move(status_text)), cache_(cache) {}
-
-            bool InitFilter() override { return true; }
-
-            FilterStatus Filter(void *data_in, size_t data_in_size, size_t &data_in_read, void *data_out,
-                                size_t data_out_size, size_t &data_out_written) override {
-                const size_t to_copy = std::min(data_in_size, data_out_size);
-                if (to_copy > 0 && data_in != nullptr && data_out != nullptr) {
-                    std::memcpy(data_out, data_in, to_copy);
-                    if (capturing_ && captured_.size() + to_copy <= 2 * 1024 * 1024) {
-                        const auto *bytes = static_cast<const uint8_t *>(data_in);
-                        captured_.insert(captured_.end(), bytes, bytes + to_copy);
-                    } else {
-                        capturing_ = false;
-                        captured_.clear();
-                    }
-                }
-                data_in_read = to_copy;
-                data_out_written = to_copy;
-
-                if (data_in_size == 0) {
-                    if (capturing_ && !captured_.empty() && cache_ != nullptr) {
-                        cache_->Put(url_, CachedAsset{std::move(captured_), mime_type_, status_code_, status_text_});
-                    }
-                    return RESPONSE_FILTER_DONE;
-                }
-                return RESPONSE_FILTER_NEED_MORE_DATA;
-            }
-
-        private:
-            std::string url_;
-            std::string mime_type_;
-            int status_code_;
-            std::string status_text_;
-            FastAssetCache *cache_;
-            std::vector<uint8_t> captured_;
-            bool capturing_ = true;
-
-            IMPLEMENT_REFCOUNTING(CacheCaptureFilter);
-        };
+        bool IsFilterableUrl(const std::string &url) {
+            return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0 ||
+                   url.rfind("ws://", 0) == 0 || url.rfind("wss://", 0) == 0;
+        }
 
     } // namespace
 
-    KestrelResourceRequestHandler::KestrelResourceRequestHandler(FastAssetCache *cache) : cache_(cache) {}
+    KestrelResourceRequestHandler::KestrelResourceRequestHandler(const AdblockEngine *adblock_engine) :
+        adblock_engine_(adblock_engine) {}
 
-    CefRefPtr<CefResourceHandler> KestrelResourceRequestHandler::GetResourceHandler(CefRefPtr<CefBrowser> /*browser*/,
-                                                                                    CefRefPtr<CefFrame> /*frame*/,
-                                                                                    CefRefPtr<CefRequest> request) {
-        if (cache_ == nullptr || request->GetMethod().ToString() != "GET") {
-            return nullptr;
-        }
-
+    CefResourceRequestHandler::ReturnValue KestrelResourceRequestHandler::OnBeforeResourceLoad(
+            CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
+            CefRefPtr<CefCallback> /*callback*/) {
+        if (adblock_engine_ == nullptr || !request) return RV_CONTINUE;
         const std::string url = request->GetURL().ToString();
-        if (auto cached = cache_->Get(url); cached.has_value()) {
-            return new CachedResourceHandler(std::move(*cached));
+        if (!IsFilterableUrl(url)) return RV_CONTINUE;
+
+        AdblockRequest adblock_request;
+        adblock_request.url = url;
+        adblock_request.resource_type = ToAdblockResourceType(request->GetResourceType(), url);
+
+        const cef_resource_type_t resource_type = request->GetResourceType();
+        if (resource_type == RT_MAIN_FRAME || resource_type == RT_NAVIGATION_PRELOAD_MAIN_FRAME) {
+            adblock_request.page_url = url;
+        } else {
+            if (frame && frame->IsValid()) {
+                const std::string frame_url = frame->GetURL().ToString();
+                if (IsFilterableUrl(frame_url)) adblock_request.page_url = frame_url;
+            }
+            if (adblock_request.page_url.empty()) {
+                const std::string first_party = request->GetFirstPartyForCookies().ToString();
+                if (IsFilterableUrl(first_party)) adblock_request.page_url = first_party;
+            }
+            if (adblock_request.page_url.empty()) adblock_request.page_url = url;
         }
-        return nullptr;
+
+        if (adblock_engine_->Check(adblock_request) == AdblockDecision::Block) {
+            return RV_CANCEL;
+        }
+        return RV_CONTINUE;
     }
 
-    CefRefPtr<CefResponseFilter> KestrelResourceRequestHandler::GetResourceResponseFilter(
-            CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<CefFrame> /*frame*/, CefRefPtr<CefRequest> request,
-            CefRefPtr<CefResponse> response) {
-        if (cache_ == nullptr || request->GetMethod().ToString() != "GET" || response->GetStatus() != 200) {
-            return nullptr;
-        }
-
-        const std::string cache_control = ToLowerAscii(response->GetHeaderByName("cache-control").ToString());
-        if (cache_control.find("immutable") != std::string::npos ||
-            cache_control.find("max-age=") != std::string::npos) {
-            return new CacheCaptureFilter(request->GetURL().ToString(), response->GetMimeType().ToString(),
-                                          response->GetStatus(), response->GetStatusText().ToString(), cache_);
-        }
-
-        return nullptr;
-    }
-
-    KestrelRequestHandler::KestrelRequestHandler(FastAssetCache *cache, OpenUrlCallback open_url) :
-        resource_handler_(new KestrelResourceRequestHandler(cache)), open_url_(std::move(open_url)) {}
+    KestrelRequestHandler::KestrelRequestHandler(const AdblockEngine *adblock_engine, OpenUrlCallback open_url) :
+        resource_handler_(new KestrelResourceRequestHandler(adblock_engine)), open_url_(std::move(open_url)) {}
 
     CefRefPtr<CefResourceRequestHandler>
     KestrelRequestHandler::GetResourceRequestHandler(CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<CefFrame> /*frame*/,

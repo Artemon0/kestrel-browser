@@ -45,16 +45,16 @@ for d in locales swiftshader; do
 done
 shopt -u nullglob
 
-# Bundled resources: AdGuard Browser Extension and app icon.
-$adguardSrc="${BUILD_DIR}/resources/adguard"
-if [[ ! -f "${adguardSrc}/chrome-mv3/manifest.json" && -f "${REPO_ROOT}/third_party/adguard/chrome-mv3/manifest.json" ]]; then
-  adguardSrc="${REPO_ROOT}/third_party/adguard"
+# Bundled resources: AdGuard filter lists and app icon.
+adguardSrc="${REPO_ROOT}/third_party/adguard/filters"
+if [[ ! -d "${adguardSrc}" && -d "${BUILD_DIR}/resources/adguard/filters" ]]; then
+  adguardSrc="${BUILD_DIR}/resources/adguard/filters"
 fi
-if [[ -f "${adguardSrc}/chrome-mv3/manifest.json" ]]; then
+if [[ -d "${adguardSrc}" ]]; then
   mkdir -p "${APP_DIR}/resources/adguard"
-  cp -a "${adguardSrc}/chrome-mv3" "${APP_DIR}/resources/adguard/"
+  cp -a "${adguardSrc}" "${APP_DIR}/resources/adguard/filters"
 else
-  echo "Warning: AdGuard Browser Extension not found; run scripts/setup-adguard.sh before packaging." >&2
+  echo "Warning: AdGuard filter lists not found; run scripts/setup-adguard.sh before packaging." >&2
 fi
 if [[ -f "${REPO_ROOT}/resources/kestrel.png" ]]; then
   cp "${REPO_ROOT}/resources/kestrel.png" "${APP_DIR}/resources/"
@@ -93,8 +93,8 @@ Installed-Size: ${INSTALLED_KB}
 Maintainer: Kestrel Browser <kestrel@users.noreply.github.com>
 Description: Fast lightweight Chromium-based web browser with built-in ad blocking
  Kestrel Browser is a C++20 browser built on the Chromium Embedded Framework
- with the native Chromium UI, tabbed browsing and the bundled AdGuard Browser
- Extension for ad blocking.
+ with the native Chromium UI, tabbed browsing and a built-in native AdGuard
+ filter-list ad blocker.
 EOF
 
   DEB_PATH="${DIST_DIR}/kestrel_${VERSION}_${DEB_ARCH}.deb"

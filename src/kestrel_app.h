@@ -1,16 +1,21 @@
 #pragma once
 
-#include "fast_asset_cache.h"
+#include "adblock_engine.h"
 #include "include/cef_app.h"
+#include "include/cef_render_process_handler.h"
 #include "include/cef_resource_bundle_handler.h"
 
 namespace kestrel {
 
-    class KestrelApp : public CefApp, public CefBrowserProcessHandler, public CefResourceBundleHandler {
+    class KestrelApp : public CefApp,
+                       public CefBrowserProcessHandler,
+                       public CefRenderProcessHandler,
+                       public CefResourceBundleHandler {
     public:
         KestrelApp() = default;
 
         CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+        CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
         CefRefPtr<CefResourceBundleHandler> GetResourceBundleHandler() override { return this; }
 
         CefRefPtr<CefClient> GetDefaultClient() override;
@@ -19,6 +24,10 @@ namespace kestrel {
                                            CefRefPtr<CefCommandLine> command_line) override;
         void OnContextInitialized() override;
 
+        // CefRenderProcessHandler: inject native cosmetic ad-blocking CSS.
+        void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                              CefRefPtr<CefV8Context> context) override;
+
         // CefResourceBundleHandler: rebrand Chromium's visible product strings.
         bool GetLocalizedString(int string_id, CefString &string) override;
         bool GetDataResource(int resource_id, void *&data, size_t &data_size) override;
@@ -26,7 +35,8 @@ namespace kestrel {
                                      size_t &data_size) override;
 
     private:
-        FastAssetCache cache_;
+        AdblockEngine adblock_engine_;
+        bool cosmetic_engine_loaded_ = false;
 
         IMPLEMENT_REFCOUNTING(KestrelApp);
     };

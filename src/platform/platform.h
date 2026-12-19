@@ -38,9 +38,9 @@ namespace kestrel::platform {
     // Path of the persisted browsing history file.
     std::string HistoryFilePath();
 
-    // Directory that contains the bundled AdGuard Browser Extension
-    // (resources/adguard/chrome-mv3).
-    std::string AdGuardExtensionSourceDir();
+    // Directory that contains the bundled AdGuard filter lists
+    // (resources/adguard/filters).
+    std::string AdGuardFiltersDir();
 
     // Performs early, platform-specific process configuration (DPI awareness,
     // AppUserModelID, ...). Call once at startup.
@@ -58,10 +58,12 @@ namespace kestrel::platform {
     void MoveChildWindow(NativeHandle child, int x, int y, int width, int height);
 
     // Applies the Kestrel icon and taskbar identity to a top-level native window.
-    void ApplyWindowBranding(NativeHandle window);
+    // Returns false if the handle is not a valid native window yet.
+    bool ApplyWindowBranding(NativeHandle window);
 
-    // Sets the title of a top-level native window.
-    void SetWindowTitle(NativeHandle window, const std::string &title);
+    // Sets the title of a top-level native window. Returns false if the handle
+    // is not a valid native window yet.
+    bool SetWindowTitle(NativeHandle window, const std::string &title);
 
 #ifdef _WIN32
     // UTF-8 <-> UTF-16 conversion helpers (the Windows UI uses wide strings).

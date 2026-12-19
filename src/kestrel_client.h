@@ -3,11 +3,11 @@
 #include <list>
 #include <string>
 
-#include "fast_asset_cache.h"
 #include "include/cef_client.h"
 #include "include/cef_command_handler.h"
 #include "include/cef_display_handler.h"
 #include "include/cef_life_span_handler.h"
+#include "include/cef_load_handler.h"
 #include "kestrel_request_handler.h"
 
 namespace kestrel {
@@ -25,12 +25,14 @@ namespace kestrel {
     // commands are disabled so the browser never opens a second native window.
     class KestrelClient : public CefClient,
                           public CefLifeSpanHandler,
+                          public CefLoadHandler,
                           public CefDisplayHandler,
                           public CefCommandHandler {
     public:
-        explicit KestrelClient(FastAssetCache *cache);
+        explicit KestrelClient(const AdblockEngine *adblock_engine);
 
         CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+        CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
         CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
         CefRefPtr<CefCommandHandler> GetCommandHandler() override { return this; }
         CefRefPtr<CefRequestHandler> GetRequestHandler() override { return request_handler_; }
@@ -46,6 +48,9 @@ namespace kestrel {
                            CefRefPtr<CefClient> &client, CefBrowserSettings &settings,
                            CefRefPtr<CefDictionaryValue> &extra_info, bool *no_javascript_access) override;
 
+        // CefLoadHandler:
+        void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int httpStatusCode) override;
+
         // CefDisplayHandler:
         void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString &title) override;
 
@@ -57,6 +62,7 @@ namespace kestrel {
     private:
         CefRefPtr<KestrelRequestHandler> request_handler_;
         std::list<CefRefPtr<CefBrowser>> browsers_;
+        bool branded_ = false;
 
         IMPLEMENT_REFCOUNTING(KestrelClient);
     };

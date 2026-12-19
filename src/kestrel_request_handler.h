@@ -3,7 +3,7 @@
 #include <functional>
 #include <string>
 
-#include "fast_asset_cache.h"
+#include "adblock_engine.h"
 #include "include/cef_request_handler.h"
 #include "include/cef_resource_request_handler.h"
 
@@ -11,17 +11,13 @@ namespace kestrel {
 
     class KestrelResourceRequestHandler : public CefResourceRequestHandler {
     public:
-        explicit KestrelResourceRequestHandler(FastAssetCache *cache);
+        explicit KestrelResourceRequestHandler(const AdblockEngine *adblock_engine);
 
-        CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
-                                                         CefRefPtr<CefRequest> request) override;
-
-        CefRefPtr<CefResponseFilter> GetResourceResponseFilter(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
-                                                               CefRefPtr<CefRequest> request,
-                                                               CefRefPtr<CefResponse> response) override;
+        ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                         CefRefPtr<CefRequest> request, CefRefPtr<CefCallback> callback) override;
 
     private:
-        FastAssetCache *cache_;
+        const AdblockEngine *adblock_engine_;
 
         IMPLEMENT_REFCOUNTING(KestrelResourceRequestHandler);
     };
@@ -30,7 +26,7 @@ namespace kestrel {
     public:
         using OpenUrlCallback = std::function<void(CefRefPtr<CefBrowser>, const std::string &)>;
 
-        explicit KestrelRequestHandler(FastAssetCache *cache, OpenUrlCallback open_url = nullptr);
+        explicit KestrelRequestHandler(const AdblockEngine *adblock_engine, OpenUrlCallback open_url = nullptr);
 
         CefRefPtr<CefResourceRequestHandler>
         GetResourceRequestHandler(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,

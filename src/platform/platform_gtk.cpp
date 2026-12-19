@@ -52,6 +52,51 @@ namespace kestrel::platform {
             return display;
         }
 
+        int g_last_x_error = 0;
+
+        int HandleXError(Display * /*display*/, XErrorEvent *event) {
+            g_last_x_error = event != nullptr && event->error_code != 0 ? event->error_code : 1;
+            return 0;
+        }
+
+        // Installs a temporary non-fatal X11 error handler. CEF Chrome-style
+        // windows can hand us a handle before the native X window is ready (or a
+        // stale child handle), and the default Xlib error handler would abort the
+        // whole process on BadWindow.
+        class XErrorTrap {
+        public:
+            explicit XErrorTrap(Display *display) : display_(display) {
+                g_last_x_error = 0;
+                previous_ = XSetErrorHandler(&HandleXError);
+            }
+
+            ~XErrorTrap() {
+                if (display_ != nullptr) XSync(display_, False);
+                XSetErrorHandler(previous_);
+            }
+
+            XErrorTrap(const XErrorTrap &) = delete;
+            XErrorTrap &operator=(const XErrorTrap &) = delete;
+
+            bool Sync() {
+                if (display_ == nullptr) return false;
+                XSync(display_, False);
+                return g_last_x_error == 0;
+            }
+
+        private:
+            Display *display_;
+            XErrorHandler previous_;
+        };
+
+        bool IsValidXWindow(Display *display, Window window) {
+            if (display == nullptr || window == 0) return false;
+            XErrorTrap trap(display);
+            XWindowAttributes attributes{};
+            const Status status = XGetWindowAttributes(display, window, &attributes);
+            return trap.Sync() && status != 0;
+        }
+
         // Reads the parent pid of a process from /proc/<pid>/stat.
         bool ReadParentPid(pid_t pid, pid_t &ppid) {
             std::ifstream in("/proc/" + std::to_string(pid) + "/stat");
@@ -102,19 +147,19 @@ namespace kestrel::platform {
         return (dir / "history.tsv").string();
     }
 
-    std::string AdGuardExtensionSourceDir() {
+    std::string AdGuardFiltersDir() {
         const std::filesystem::path exe_dir = GetExecutableDir();
         const std::filesystem::path cwd = std::filesystem::current_path();
         const std::vector<std::filesystem::path> candidates = {
-                exe_dir / "resources" / "adguard" / "chrome-mv3",
-                exe_dir / ".." / "resources" / "adguard" / "chrome-mv3",
-                exe_dir / ".." / "share" / "kestrel" / "resources" / "adguard" / "chrome-mv3",
-                cwd / "resources" / "adguard" / "chrome-mv3",
-                "/usr/share/kestrel/resources/adguard/chrome-mv3",
+                exe_dir / "resources" / "adguard" / "filters",
+                exe_dir / ".." / "resources" / "adguard" / "filters",
+                exe_dir / ".." / "share" / "kestrel" / "resources" / "adguard" / "filters",
+                cwd / "resources" / "adguard" / "filters",
+                "/usr/share/kestrel/resources/adguard/filters",
         };
         for (const auto &candidate: candidates) {
             std::error_code ec;
-            if (std::filesystem::exists(candidate / "manifest.json", ec)) {
+            if (std::filesystem::is_directory(candidate, ec)) {
                 return std::filesystem::weakly_canonical(candidate, ec).string();
             }
         }
@@ -177,29 +222,38 @@ namespace kestrel::platform {
         if (!child) return;
         Display *display = GetXDisplay();
         if (display == nullptr) return;
+        const Window xwindow = static_cast<Window>(child);
+        if (!IsValidXWindow(display, xwindow)) return;
+        XErrorTrap trap(display);
         if (show) {
-            XMapWindow(display, static_cast<Window>(child));
+            XMapWindow(display, xwindow);
         } else {
-            XUnmapWindow(display, static_cast<Window>(child));
+            XUnmapWindow(display, xwindow);
         }
         XFlush(display);
+        trap.Sync();
     }
 
     void MoveChildWindow(NativeHandle child, int x, int y, int width, int height) {
         if (!child) return;
         Display *display = GetXDisplay();
         if (display == nullptr) return;
-        XMoveResizeWindow(display, static_cast<Window>(child), x, y, static_cast<unsigned int>(std::max(1, width)),
+        const Window xwindow = static_cast<Window>(child);
+        if (!IsValidXWindow(display, xwindow)) return;
+        XErrorTrap trap(display);
+        XMoveResizeWindow(display, xwindow, x, y, static_cast<unsigned int>(std::max(1, width)),
                           static_cast<unsigned int>(std::max(1, height)));
         XFlush(display);
+        trap.Sync();
     }
 
-    void ApplyWindowBranding(NativeHandle window) {
-        if (!window) return;
+    bool ApplyWindowBranding(NativeHandle window) {
+        if (!window) return false;
         Display *display = GetXDisplay();
-        if (display == nullptr) return;
+        if (display == nullptr) return false;
 
         const Window xwindow = static_cast<Window>(window);
+        if (!IsValidXWindow(display, xwindow)) return false;
         const std::filesystem::path exe_dir = GetExecutableDir();
         const std::filesystem::path cwd = std::filesystem::current_path();
         const std::vector<std::filesystem::path> candidates = {
@@ -249,6 +303,7 @@ namespace kestrel::platform {
             }
             g_object_unref(pixbuf);
 
+            XErrorTrap trap(display);
             const Atom icon_atom = XInternAtom(display, "_NET_WM_ICON", False);
             XChangeProperty(display, xwindow, icon_atom, XA_CARDINAL, 32, PropModeReplace,
                             reinterpret_cast<const unsigned char *>(icon.data()), static_cast<int>(icon.size()));
@@ -258,21 +313,25 @@ namespace kestrel::platform {
             hint.res_class = const_cast<char *>("Kestrel");
             XSetClassHint(display, xwindow, &hint);
             XFlush(display);
-            break;
+            return trap.Sync();
         }
+        return false;
     }
 
-    void SetWindowTitle(NativeHandle window, const std::string &title) {
-        if (!window) return;
+    bool SetWindowTitle(NativeHandle window, const std::string &title) {
+        if (!window) return false;
         Display *display = GetXDisplay();
-        if (display == nullptr) return;
+        if (display == nullptr) return false;
         const Window xwindow = static_cast<Window>(window);
+        if (!IsValidXWindow(display, xwindow)) return false;
+        XErrorTrap trap(display);
         XStoreName(display, xwindow, title.c_str());
         const Atom net_wm_name = XInternAtom(display, "_NET_WM_NAME", False);
         const Atom utf8_string = XInternAtom(display, "UTF8_STRING", False);
         XChangeProperty(display, xwindow, net_wm_name, utf8_string, 8, PropModeReplace,
                         reinterpret_cast<const unsigned char *>(title.c_str()), static_cast<int>(title.size()));
         XFlush(display);
+        return trap.Sync();
     }
 
 } // namespace kestrel::platform

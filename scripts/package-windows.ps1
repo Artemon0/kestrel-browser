@@ -44,18 +44,18 @@ if (Test-Path $localesSrc) {
     Write-Warning "locales directory not found in build output."
 }
 
-# Resources: bundled AdGuard Browser Extension and application icon.
+# Resources: bundled AdGuard filter lists and application icon.
 $resourcesDest = Join-Path $stageDir "resources"
 New-Item -ItemType Directory -Force -Path $resourcesDest | Out-Null
-$adguardSrc = Join-Path $buildDir "resources\adguard"
-if (-not (Test-Path (Join-Path $adguardSrc "chrome-mv3\manifest.json"))) {
-    $adguardSrc = Join-Path $repoRoot "third_party\adguard"
+$adguardSrc = Join-Path $repoRoot "third_party\adguard\filters"
+if (-not (Test-Path $adguardSrc)) {
+    $adguardSrc = Join-Path $buildDir "resources\adguard\filters"
 }
-if (Test-Path (Join-Path $adguardSrc "chrome-mv3\manifest.json")) {
+if (Test-Path $adguardSrc) {
     New-Item -ItemType Directory -Force -Path (Join-Path $resourcesDest "adguard") | Out-Null
-    Copy-Item -Recurse -Force (Join-Path $adguardSrc "chrome-mv3") (Join-Path $resourcesDest "adguard\chrome-mv3")
+    Copy-Item -Recurse -Force $adguardSrc (Join-Path $resourcesDest "adguard\filters")
 } else {
-    Write-Warning "AdGuard Browser Extension not found; run scripts\setup-adguard.ps1 before packaging."
+    Write-Warning "AdGuard filter lists not found; run scripts\setup-adguard.ps1 before packaging."
 }
 $pngSrc = Join-Path $repoRoot "resources\kestrel.png"
 if (Test-Path $pngSrc) {

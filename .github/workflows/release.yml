@@ -35,7 +35,7 @@ jobs:
         shell: pwsh
         run: ./scripts/setup-cef.ps1
 
-      - name: Download AdGuard Browser Extension
+      - name: Download AdGuard filter lists
         shell: pwsh
         run: ./scripts/setup-adguard.ps1
 
@@ -105,7 +105,7 @@ jobs:
             libxfixes-dev libxrandr-dev libgbm-dev \
             libpango1.0-dev libcairo2-dev libasound2-dev
 
-      - name: Download CEF SDK and AdGuard extension
+      - name: Download CEF SDK and AdGuard filter lists
         run: |
           chmod +x scripts/setup-cef.sh scripts/setup-adguard.sh scripts/package-linux.sh
           ./scripts/setup-cef.sh

@@ -86,9 +86,11 @@ namespace kestrel {
         LoadUrl(browser, url);
     }
 
-    KestrelClient::KestrelClient(FastAssetCache *cache) :
+    KestrelClient::KestrelClient(const AdblockEngine *adblock_engine) :
         request_handler_(new KestrelRequestHandler(
-                cache, [](CefRefPtr<CefBrowser> browser, const std::string &url) { OpenUrlInNewTab(browser, url); })) {}
+                adblock_engine, [](CefRefPtr<CefBrowser> browser, const std::string &url) {
+                    OpenUrlInNewTab(browser, url);
+                })) {}
 
     void KestrelClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
         CEF_REQUIRE_UI_THREAD();
@@ -98,7 +100,7 @@ namespace kestrel {
         const platform::NativeHandle handle =
                 static_cast<platform::NativeHandle>(browser->GetHost()->GetWindowHandle());
         if (handle) {
-            platform::ApplyWindowBranding(handle);
+            if (platform::ApplyWindowBranding(handle)) branded_ = true;
             if (live == 1) {
                 platform::SetWindowTitle(handle, "Kestrel");
             }
@@ -146,6 +148,16 @@ namespace kestrel {
 
         // Always cancel the default popup window creation.
         return true;
+    }
+
+    void KestrelClient::OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int /*httpStatusCode*/) {
+        CEF_REQUIRE_UI_THREAD();
+        if (branded_ || !frame || !frame->IsMain() || !browser || !browser->GetHost()) return;
+        const platform::NativeHandle handle =
+                static_cast<platform::NativeHandle>(browser->GetHost()->GetWindowHandle());
+        if (handle && platform::ApplyWindowBranding(handle)) {
+            branded_ = true;
+        }
     }
 
     void KestrelClient::OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString &title) {

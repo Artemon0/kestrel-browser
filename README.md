@@ -1,6 +1,6 @@
 # Kestrel Browser (C++20 / Chromium)
 
-A lightweight browser built on **Chromium (CEF — Chromium Embedded Framework)** in **C++20** for **Windows (Win32)** and **Linux (X11)**. Kestrel uses Chromium's full native **Chrome-style UI** (tabs, omnibox, menus, settings, DevTools, task manager) while all visible product names and branding are overridden to **Kestrel**.
+A lightweight browser built on **Chromium (CEF — Chromium Embedded Framework)** in **C++20** for **Windows (Win32)** and **Linux (X11)**. Kestrel uses Chromium's full native **Chrome-style UI** (tabs, omnibox, menus, settings, DevTools, task manager) while all visible product names and branding are overridden to **Kestrel**. Ad blocking is built into the browser itself as a native C++ engine rather than a bundled browser extension.
 
 ## What is included
 
@@ -15,12 +15,13 @@ A lightweight browser built on **Chromium (CEF — Chromium Embedded Framework)*
    - `KestrelClient::OnBeforePopup` and `KestrelRequestHandler::OnOpenURLFromTab` intercept `target="_blank"`, `window.open`, middle-click/Ctrl+click, and popup requests and redirect them to a **new tab in the existing window** (via the Chrome UI `IDC_NEW_TAB` command, with a same-tab fallback).
    - Chrome commands that create separate windows (`IDC_NEW_WINDOW`, incognito/isolated windows, move tab to new window, open in Chrome) are disabled and hidden from the app menu.
 
-3. **Built-in AdGuard ad blocker** ([adguard_extension.cpp](src/adguard_extension.cpp), [kestrel_app.cpp](src/kestrel_app.cpp))
-   - Bundles the official **AdGuard Browser Extension** (Chromium Manifest V3 build from [AdguardTeam/AdguardBrowserExtension](https://github.com/AdguardTeam/AdguardBrowserExtension)) and loads it automatically at startup through Chromium's extension runtime (`--load-extension`).
-   - Provides AdGuard's declarativeNetRequest network filtering, cosmetic filtering, scriptlets, tracking protection, filter lists, toolbar popup, and full settings UI out of the box.
-   - Memory optimization: network blocking is handled by Chromium's native `declarativeNetRequest` rulesets, so the bundled extension is patched to keep only cosmetic/scriptlet rules in its JS engine instead of duplicating the full network filter lists there; startup ruleset metadata caches are released after initialization; disabled rulesets are no longer eagerly parsed at startup; and the extension's background worker runs an early major GC pass after startup. The first-run post-install/thank-you tab is also disabled so it does not open an extra AdGuard tab on startup. Together these keep a single-tab launch well below 300 MB of memory while preserving AdGuard's network and cosmetic blocking.
-   - On first launch the extension is copied into the writable Kestrel user data directory so Chromium can generate its declarativeNetRequest indexes; updates are handled automatically when the bundled version changes.
-   - `FastAssetCache` still serves cacheable assets from an in-memory LRU cache.
+3. **Built-in native AdGuard ad blocker** ([adblock_engine.cpp](src/adblock_engine.cpp), [kestrel_request_handler.cpp](src/kestrel_request_handler.cpp), [kestrel_app.cpp](src/kestrel_app.cpp))
+   - Runs as a browser feature, NOT as a Chromium extension: there is no AdGuard extension, no extension background/service worker, and no `--load-extension` switch. This removes the largest source of memory and startup overhead.
+   - Parses official AdGuard filter list text directly in C++ and cancels blocked network requests in the browser process via `CefResourceRequestHandler::OnBeforeResourceLoad` (URL patterns, domain/third-party/resource-type options, allowlists, and `$document` page exceptions).
+   - Applies cosmetic filters by injecting a small page-specific CSS stylesheet from the render process. Cosmetic selectors are loaded only in the render process, while network rules live only in the browser process, so the two rule sets are not duplicated in memory.
+   - By default bundles AdGuard Base (2), AdGuard Social Media (4), and AdGuard Annoyances (14) filter lists with a compact 27 MB network engine footprint. The much larger Tracking Protection list (3) can be added by running the setup script with `ADGUARD_FILTERS="2 3 4 14"` or `-Filters 2,3,4,14`, at the cost of roughly 95 MB extra memory.
+   - Chromium's built-in HTTP cache handles asset caching; the previous custom in-memory `FastAssetCache` was removed (it duplicated cache memory and could replay private responses unsafely). Chromium memory-reducing switches disable background networking, sync, component updates, translate, and spare renderer processes.
+   - On first launch after filter updates, run `scripts/setup-adguard.ps1` or `scripts/setup-adguard.sh` to refresh the filter lists bundled next to the executable.
 
 4. **History, omnibox suggestions, and downloads** are provided by Chromium's Chrome UI/profile, stored under the Kestrel user data directory (`%LOCALAPPDATA%\KestrelBrowser\UserData` on Windows, `~/.local/share/KestrelBrowser/UserData` on Linux).
 
@@ -37,7 +38,7 @@ A lightweight browser built on **Chromium (CEF — Chromium Embedded Framework)*
 # 1. Download the latest stable CEF Windows x64 minimal SDK into third_party/cef
 powershell -ExecutionPolicy Bypass -File scripts/setup-cef.ps1
 
-# 2. Download the pinned AdGuard Browser Extension (Chromium MV3)
+# 2. Download the bundled AdGuard filter lists
 powershell -ExecutionPolicy Bypass -File scripts/setup-adguard.ps1
 
 # 3. Configure and build (from an x64 Developer Command Prompt or via scripts/build.ps1)
@@ -79,7 +80,7 @@ sudo apt-get install -y build-essential cmake ninja-build pkg-config \
 chmod +x scripts/setup-cef.sh scripts/setup-adguard.sh scripts/package-linux.sh
 ./scripts/setup-cef.sh
 
-# 3. Download the pinned AdGuard Browser Extension (Chromium MV3)
+# 3. Download the bundled AdGuard filter lists
 ./scripts/setup-adguard.sh
 
 # 4. Configure and build
@@ -118,13 +119,13 @@ git push origin v1.0.1
 
 ## Project layout
 
-- `src/` — C++20 browser code (CEF app/client, Chrome-style window setup, request handler, bundled AdGuard extension loader, fast asset cache).
+- `src/` — C++20 browser code (CEF app/client, Chrome-style window setup, native AdGuard filter engine and request handler, cosmetic injection).
 - `src/platform/` — platform abstraction (`platform_win32.cpp`, `platform_gtk.cpp` for Windows/Linux window branding, paths, and process helpers).
 - `resources/` — original icon (`kestrel_orig.png`), generated `.ico`/`.png`, Windows `.rc`, and Linux `.desktop` entry.
-- `scripts/` — CEF and AdGuard extension setup, build, packaging, and icon generation scripts.
+- `scripts/` — CEF and AdGuard filter-list setup, build, packaging, and icon generation scripts.
 - `installer/` — Inno Setup / NSIS installer definitions and the standalone Win32 installer source.
 - `.github/workflows/release.yml` — CI/CD build and release pipeline.
 
 ## Third-party notices
 
-The bundled AdGuard Browser Extension is developed by Adguard Software Ltd and licensed under GPL-3.0. Its source code is available at <https://github.com/AdguardTeam/AdguardBrowserExtension>.
+The bundled AdGuard filter lists are developed by Adguard Software Ltd and are licensed under GPL-3.0. Their source is available at <https://github.com/AdguardTeam/AdGuardFilters>.

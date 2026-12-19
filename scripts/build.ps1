@@ -24,9 +24,9 @@ if (-not $vcvars) {
 Write-Host "Using VS toolchain: $vcvars"
 Write-Host "Repo root: $repoRoot"
 
-# Ensure the bundled AdGuard Browser Extension has been downloaded.
-$adguardManifest = Join-Path $repoRoot "third_party\adguard\chrome-mv3\manifest.json"
-if (-not (Test-Path $adguardManifest)) {
+# Ensure the bundled AdGuard filter lists have been downloaded.
+$adguardFilters = Join-Path $repoRoot "third_party\adguard\filters"
+if (-not (Test-Path $adguardFilters)) {
     & (Join-Path $scriptDir "setup-adguard.ps1")
 }
 
